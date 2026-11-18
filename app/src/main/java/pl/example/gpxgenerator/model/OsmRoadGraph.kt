@@ -1,6 +1,8 @@
 package pl.example.gpxgenerator.model
 
 import pl.example.gpxgenerator.network.OverpassResponseData
+import pl.example.gpxgenerator.network.WayDirection
+import pl.example.gpxgenerator.network.MotorcycleAccess
 import kotlin.math.cos
 import kotlin.math.sqrt
 
@@ -43,6 +45,15 @@ class OsmRoadGraph(
     }
 
     companion object {
+        private val excludedHighwayTypes = setOf(
+            "motorway", "motorway_link", "trunk", "trunk_link",
+            "path", "bridleway", "pedestrian", "footway", "steps", "cycleway"
+        )
+        private val unpavedSurfaces = setOf(
+            "unpaved", "gravel", "fine_gravel", "compacted", "dirt", "earth", "ground", "grass",
+            "sand", "mud", "pebblestone", "woodchips"
+        )
+
         fun build(responseData: OverpassResponseData, preferences: RoutePreferences): OsmRoadGraph {
             val nodes = responseData.nodes
             val adjMap = HashMap<Long, MutableList<OsmGraphEdge>>(nodes.size)
@@ -51,8 +62,9 @@ class OsmRoadGraph(
             val cosAvgLat = cos(Math.toRadians(avgLat))
 
             for (way in responseData.ways) {
+                if (way.motorcycleAccess != MotorcycleAccess.ALLOWED) continue
                 val costMult = calculateCostMultiplier(way.highwayType, way.surface, preferences)
-                if (costMult >= 9999.0) continue // Odrzucanie dróg niedozwolonych
+                    ?: continue
 
                 val nodeIds = way.nodeIds
                 for (i in 0 until nodeIds.size - 1) {
@@ -64,10 +76,11 @@ class OsmRoadGraph(
 
                     val distKm = fastFlatDistanceKm(pointA.latitude, pointA.longitude, pointB.latitude, pointB.longitude, cosAvgLat)
 
-                    val edgeAB = OsmGraphEdge(idA, idB, distKm, costMult, way.highwayType)
-                    adjMap.getOrPut(idA) { ArrayList(4) }.add(edgeAB)
-
-                    if (!way.isOneway) {
+                    if (way.direction != WayDirection.REVERSE) {
+                        val edgeAB = OsmGraphEdge(idA, idB, distKm, costMult, way.highwayType)
+                        adjMap.getOrPut(idA) { ArrayList(4) }.add(edgeAB)
+                    }
+                    if (way.direction != WayDirection.FORWARD) {
                         val edgeBA = OsmGraphEdge(idB, idA, distKm, costMult, way.highwayType)
                         adjMap.getOrPut(idB) { ArrayList(4) }.add(edgeBA)
                     }
@@ -93,31 +106,27 @@ class OsmRoadGraph(
             highwayType: String,
             surface: String?,
             preferences: RoutePreferences
-        ): Double {
-            val isUnpavedSurface = surface in listOf("unpaved", "gravel", "dirt", "earth", "fine_gravel", "compacted", "ground", "grass")
+        ): Double? {
+            // Eligibility is independent of route preference costs. A forbidden road
+            // must not become a fallback just because every alternative is longer.
+            if (highwayType in excludedHighwayTypes) return null
+            val isUnpavedSurface = surface in unpavedSurfaces
+            if (isUnpavedSurface && !preferences.allowGravel) return null
 
-            return when (highwayType) {
-                "motorway", "motorway_link" -> 1000.0 // Autostrady A (Omijane)
-                "trunk", "trunk_link" -> 500.0       // Ekspresówki S (Omijane)
+            // Missing/unknown surface is allowed, including on tracks. It is not
+            // evidence of either asphalt or gravel; classify only known values.
+            val roadCost = when (highwayType) {
                 "primary", "primary_link" -> if (preferences.avoidHighways) 50.0 else 2.0 // DK (Omijane)
                 "secondary", "secondary_link" -> 3.0  // DW
                 "tertiary", "tertiary_link" -> 1.0    // Powiatowe (Ideal)
                 "unclassified" -> 1.0                // Gminne/Lokalne (Ideal)
                 "residential" -> 1.2                 // Osiedlowe
                 "living_street" -> 1.5
-                "track" -> {
-                    if (preferences.allowGravel) 1.2 else 100.0
-                }
-                "path", "bridleway" -> 10000.0
-                "pedestrian", "footway", "steps", "cycleway" -> 10000.0
-                else -> {
-                    if (isUnpavedSurface) {
-                        if (preferences.allowGravel) 1.5 else 100.0
-                    } else {
-                        1.5
-                    }
-                }
+                "track" -> 1.2
+                else -> 1.5
             }
+            val surfaceCost = if (isUnpavedSurface) 1.5 else 1.0
+            return roadCost * surfaceCost
         }
     }
 }

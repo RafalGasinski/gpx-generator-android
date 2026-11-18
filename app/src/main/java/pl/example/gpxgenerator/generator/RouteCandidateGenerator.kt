@@ -5,6 +5,7 @@ import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.model.OsmRoadGraph
 import pl.example.gpxgenerator.model.RoutePreferences
 import pl.example.gpxgenerator.network.OverpassClient
+import pl.example.gpxgenerator.network.OverpassDiagnostics
 import java.io.IOException
 import kotlin.math.max
 
@@ -20,7 +21,10 @@ data class RouteCandidate(
     val fetchTimeMs: Long = 0L,
     val routerTimeMs: Long = 0L,
     val payloadSizeBytes: Long = 0L,
-    val ramUsedMb: Double = 0.0
+    val ramUsedMb: Double = 0.0,
+    val startSnapDistanceKm: Double = 0.0,
+    val endSnapDistanceKm: Double = 0.0,
+    val overpassDiagnostics: OverpassDiagnostics? = null
 )
 
 object RouteCandidateGenerator {
@@ -46,34 +50,14 @@ object RouteCandidateGenerator {
         onProgress("🏗️ Budowanie grafu dróg (${overpassData.nodes.size} węzłów, ${overpassData.ways.size} odcinków)...")
         val graph = OsmRoadGraph.build(overpassData, preferences)
 
-        val startCandidates = graph.findNearestNodeCandidates(start, 5)
-        val endCandidates = graph.findNearestNodeCandidates(end, 5)
-
-        if (startCandidates.isEmpty() || endCandidates.isEmpty()) {
-            throw IOException("Brak kandydujących węzłów w grafie (Start: ${startCandidates.size}, Meta: ${endCandidates.size}). Sprawdź punkty na mapie.")
-        }
-
         onProgress("🔍 Wyznaczanie optymalnej ścieżki A* po drogach bocznych...")
-
-        var bestPathResult: AStarResult? = null
-        for (sId in startCandidates) {
-            for (eId in endCandidates) {
-                val path = AStarRouter.findPath(graph, sId, eId)
-                if (path != null) {
-                    bestPathResult = path
-                    break
-                }
-            }
-            if (bestPathResult != null) break
-        }
-
-        val pathResult = bestPathResult
-            ?: throw IOException("A* Router: brak połączenia w grafie po drogach bocznych. Spróbuj zmienić punkty lub włączyć opcję szutru.")
+        val roadRoute = RoadRoutePlanner.findPath(graph, start, end)
+        val pathResult = roadRoute.path
 
         val t2 = System.currentTimeMillis()
         val ramAfter = (runtime.totalMemory() - runtime.freeMemory()) / (1024.0 * 1024.0)
 
-        val fullRoadPoints = listOf(start) + pathResult.pathPoints + listOf(end)
+        val fullRoadPoints = pathResult.pathPoints
         val totalTime = t2 - t0
         val fetchTime = t1 - t0
         val routerTime = t2 - t1
@@ -86,8 +70,8 @@ object RouteCandidateGenerator {
         onProgress("✅ Sukces! Wyznaczono trasę w %.2f s.".format(totalTime / 1000.0))
 
         return RouteCandidate(
-            start = start,
-            end = end,
+            start = fullRoadPoints.first(),
+            end = fullRoadPoints.last(),
             roadPoints = fullRoadPoints,
             preferences = preferences,
             estimatedDistanceKm = pathResult.totalDistanceKm,
@@ -97,7 +81,10 @@ object RouteCandidateGenerator {
             fetchTimeMs = fetchTime,
             routerTimeMs = routerTime,
             payloadSizeBytes = overpassData.payloadSizeBytes,
-            ramUsedMb = ramUsed
+            ramUsedMb = ramUsed,
+            startSnapDistanceKm = roadRoute.startSnapDistanceKm,
+            endSnapDistanceKm = roadRoute.endSnapDistanceKm,
+            overpassDiagnostics = overpassData.diagnostics
         )
     }
 }

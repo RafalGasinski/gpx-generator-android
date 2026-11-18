@@ -1,0 +1,183 @@
+package pl.example.gpxgenerator.network
+
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonWriter
+import com.google.gson.stream.JsonToken
+import pl.example.gpxgenerator.model.GeoPoint
+import java.io.File
+import java.io.FileReader
+import java.io.FileWriter
+
+/** Disk format only; no Android services, tested with temporary local files. */
+internal object OverpassCacheCodec {
+    private const val FORMAT_VERSION = 3
+
+    fun readCacheFile(file: File): CachedRoadData? {
+        FileReader(file).use { fileReader ->
+            JsonReader(fileReader).use { reader ->
+                var minLat = 0.0
+                var minLon = 0.0
+                var maxLat = 0.0
+                var maxLon = 0.0
+                var timestamp = file.lastModified()
+                var parsedNodes: Map<Long, GeoPoint>? = null
+                var parsedWays: List<OsmWay>? = null
+                var version: Int? = null
+
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "version" -> {
+                            version = reader.nextInt()
+                            if (version != FORMAT_VERSION) return null
+                        }
+                        "minLat" -> minLat = reader.nextDouble()
+                        "minLon" -> minLon = reader.nextDouble()
+                        "maxLat" -> maxLat = reader.nextDouble()
+                        "maxLon" -> maxLon = reader.nextDouble()
+                        "timestamp" -> timestamp = reader.nextLong()
+                        "nodes" -> {
+                            val tempNodes = HashMap<Long, GeoPoint>()
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                reader.beginObject()
+                                var id = 0L
+                                var lat = 0.0
+                                var lon = 0.0
+                                while (reader.hasNext()) {
+                                    when (reader.nextName()) {
+                                        "id" -> id = reader.nextLong()
+                                        "lat" -> lat = reader.nextDouble()
+                                        "lon" -> lon = reader.nextDouble()
+                                        else -> reader.skipValue()
+                                    }
+                                }
+                                reader.endObject()
+                                tempNodes[id] = GeoPoint(lat, lon)
+                            }
+                            reader.endArray()
+                            parsedNodes = tempNodes
+                        }
+                        "ways" -> {
+                            val waysList = ArrayList<OsmWay>()
+                            reader.beginArray()
+                            while (reader.hasNext()) {
+                                reader.beginObject()
+                                var id = 0L
+                                var highway = "unclassified"
+                                var surface: String? = null
+                                var direction: WayDirection? = null
+                                var motorcycleAccess: MotorcycleAccess? = null
+                                val nodeIds = ArrayList<Long>()
+
+                                while (reader.hasNext()) {
+                                    when (reader.nextName()) {
+                                        "id" -> id = reader.nextLong()
+                                        "hw" -> highway = reader.nextString()
+                                        "surf" -> {
+                                            if (reader.peek() == JsonToken.NULL) {
+                                                reader.nextNull()
+                                            } else {
+                                                surface = reader.nextString()
+                                            }
+                                        }
+                                        "direction" -> {
+                                            val value = reader.nextString()
+                                            direction = WayDirection.entries.firstOrNull { it.name == value }
+                                                ?: return null
+                                        }
+                                        "motorcycleAccess" -> {
+                                            val value = reader.nextString()
+                                            motorcycleAccess = MotorcycleAccess.entries.firstOrNull { it.name == value }
+                                                ?: return null
+                                        }
+                                        "nodes" -> {
+                                            reader.beginArray()
+                                            while (reader.hasNext()) {
+                                                nodeIds.add(reader.nextLong())
+                                            }
+                                            reader.endArray()
+                                        }
+                                        else -> reader.skipValue()
+                                    }
+                                }
+                                reader.endObject()
+                                waysList.add(OsmWay(id, nodeIds, highway, surface,
+                                    direction ?: return null, motorcycleAccess ?: return null))
+                            }
+                            reader.endArray()
+                            parsedWays = waysList
+                        }
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+
+                return if (version == FORMAT_VERSION && parsedNodes != null && parsedWays != null) {
+                    val nodes = parsedNodes
+                    if (parsedWays.any { way -> way.nodeIds.any { it !in nodes } }) return null
+                    val resData = OverpassResponseData(parsedNodes, parsedWays, fromCache = true)
+                    CachedRoadData(resData, minLat, minLon, maxLat, maxLon, timestamp)
+                } else null
+            }
+        }
+    }
+
+    fun writeCacheFile(
+        file: File,
+        data: OverpassResponseData,
+        minLat: Double,
+        minLon: Double,
+        maxLat: Double,
+        maxLon: Double
+    ) {
+        FileWriter(file).use { fileWriter ->
+            JsonWriter(fileWriter).use { writer ->
+                writer.beginObject()
+                writer.name("version").value(FORMAT_VERSION)
+                writer.name("minLat").value(minLat)
+                writer.name("minLon").value(minLon)
+                writer.name("maxLat").value(maxLat)
+                writer.name("maxLon").value(maxLon)
+                writer.name("timestamp").value(System.currentTimeMillis())
+
+                writer.name("nodes")
+                writer.beginArray()
+                for ((id, pt) in data.nodes) {
+                    writer.beginObject()
+                    writer.name("id").value(id)
+                    writer.name("lat").value(pt.latitude)
+                    writer.name("lon").value(pt.longitude)
+                    writer.endObject()
+                }
+                writer.endArray()
+
+                writer.name("ways")
+                writer.beginArray()
+                for (way in data.ways) {
+                    writer.beginObject()
+                    writer.name("id").value(way.id)
+                    writer.name("hw").value(way.highwayType)
+                    if (way.surface != null) {
+                        writer.name("surf").value(way.surface)
+                    } else {
+                        writer.name("surf").nullValue()
+                    }
+                    writer.name("direction").value(way.direction.name)
+                    writer.name("motorcycleAccess").value(way.motorcycleAccess.name)
+                    writer.name("nodes")
+                    writer.beginArray()
+                    for (nId in way.nodeIds) {
+                        writer.value(nId)
+                    }
+                    writer.endArray()
+                    writer.endObject()
+                }
+                writer.endArray()
+
+                writer.endObject()
+            }
+        }
+    }
+
+}

@@ -2,6 +2,7 @@ package pl.example.gpxgenerator.generator
 
 import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.model.OsmRoadGraph
+import pl.example.gpxgenerator.model.OsmGraphEdge
 import java.util.PriorityQueue
 import kotlin.math.cos
 import kotlin.math.sqrt
@@ -20,10 +21,12 @@ object AStarRouter {
     fun findPath(
         graph: OsmRoadGraph,
         startNodeId: Long,
-        endNodeId: Long
+        endNodeId: Long,
+        extraNodes: Map<Long, GeoPoint> = emptyMap(),
+        extraEdges: Map<Long, List<OsmGraphEdge>> = emptyMap()
     ): AStarResult? {
-        val targetPoint = graph.nodes[endNodeId] ?: return null
-        val startPoint = graph.nodes[startNodeId] ?: return null
+        val targetPoint = extraNodes[endNodeId] ?: graph.nodes[endNodeId] ?: return null
+        val startPoint = extraNodes[startNodeId] ?: graph.nodes[startNodeId] ?: return null
 
         val avgLatRad = Math.toRadians((startPoint.latitude + targetPoint.latitude) / 2.0)
         val cosAvgLat = cos(avgLatRad)
@@ -32,7 +35,7 @@ object AStarRouter {
         val targetLon = targetPoint.longitude
 
         val gScore = HashMap<Long, Double>(graph.nodes.size / 2)
-        val cameFrom = HashMap<Long, Long>(graph.nodes.size / 2)
+        val cameFrom = HashMap<Long, OsmGraphEdge>(graph.nodes.size / 2)
         val closedSet = HashSet<Long>(graph.nodes.size / 2)
 
         val openSet = PriorityQueue<NodeScore>()
@@ -46,7 +49,7 @@ object AStarRouter {
             val currNodeId = current.nodeId
 
             if (currNodeId == endNodeId) {
-                return reconstructPath(graph, cameFrom, endNodeId, cosAvgLat)
+                return reconstructPath(graph, cameFrom, endNodeId, extraNodes)
             }
 
             if (!closedSet.add(currNodeId)) {
@@ -55,7 +58,8 @@ object AStarRouter {
 
             val currentG = gScore[currNodeId] ?: continue
 
-            val edges = graph.adjacency[currNodeId] ?: emptyList()
+            val baseEdges = graph.adjacency[currNodeId].orEmpty()
+            val edges = extraEdges[currNodeId]?.let { baseEdges + it } ?: baseEdges
             for (edge in edges) {
                 val neighborId = edge.toNodeId
                 if (neighborId in closedSet) continue
@@ -63,10 +67,10 @@ object AStarRouter {
                 val tentativeG = currentG + edge.weightedCost
 
                 if (tentativeG < (gScore[neighborId] ?: Double.MAX_VALUE)) {
-                    cameFrom[neighborId] = currNodeId
+                    cameFrom[neighborId] = edge
                     gScore[neighborId] = tentativeG
 
-                    val neighborPoint = graph.nodes[neighborId]
+                    val neighborPoint = extraNodes[neighborId] ?: graph.nodes[neighborId]
                     if (neighborPoint != null) {
                         val h = fastFlatDistanceKm(neighborPoint.latitude, neighborPoint.longitude, targetLat, targetLon, cosAvgLat)
                         openSet.add(NodeScore(neighborId, tentativeG + h))
@@ -80,28 +84,24 @@ object AStarRouter {
 
     private fun reconstructPath(
         graph: OsmRoadGraph,
-        cameFrom: Map<Long, Long>,
+        cameFrom: Map<Long, OsmGraphEdge>,
         endNodeId: Long,
-        cosAvgLat: Double
+        extraNodes: Map<Long, GeoPoint>
     ): AStarResult {
         val pathNodeIds = mutableListOf<Long>()
         var curr: Long? = endNodeId
+        var totalDistKm = 0.0
 
         while (curr != null) {
             pathNodeIds.add(curr)
-            curr = cameFrom[curr]
+            val edge = cameFrom[curr]
+            totalDistKm += edge?.distanceKm ?: 0.0
+            curr = edge?.fromNodeId
         }
 
         pathNodeIds.reverse()
 
-        val points = pathNodeIds.mapNotNull { graph.nodes[it] }
-
-        var totalDistKm = 0.0
-        for (i in 0 until points.size - 1) {
-            val p1 = points[i]
-            val p2 = points[i + 1]
-            totalDistKm += fastFlatDistanceKm(p1.latitude, p1.longitude, p2.latitude, p2.longitude, cosAvgLat)
-        }
+        val points = pathNodeIds.mapNotNull { extraNodes[it] ?: graph.nodes[it] }
 
         return AStarResult(points, totalDistKm)
     }

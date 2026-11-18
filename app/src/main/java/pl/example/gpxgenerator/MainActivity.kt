@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -537,7 +538,7 @@ private fun GeneratorScreen() {
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                         Text(
-                            text = "Domyślnie preferowane są boczne drogi utwardzone (max szuter).",
+                            text = "Po wyłączeniu pomijamy drogi oznaczone jako nieutwardzone. Brak oznaczenia nawierzchni nie wyklucza drogi.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -698,6 +699,14 @@ private fun GeneratorScreen() {
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onTertiaryContainer
                     )
+                    Text(
+                        text = "• Trasę dopasowano do drogi: start %.0f m, meta %.0f m od pinezek. GPX zaczyna się i kończy na drodze.".format(
+                            candidate.startSnapDistanceKm * 1000,
+                            candidate.endSnapDistanceKm * 1000
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
@@ -731,7 +740,7 @@ private fun GeneratorScreen() {
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "🌐 Dane sieciowe (Payload): $payloadText",
+                                text = "🌐 Odczytana treść HTTP (wszystkie próby): $payloadText",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
@@ -744,6 +753,20 @@ private fun GeneratorScreen() {
                                 ),
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                             )
+                            candidate.overpassDiagnostics?.let { diagnostics ->
+                                var showDetails by remember(candidate) { mutableStateOf(false) }
+                                TextButton(onClick = { showDetails = !showDetails }) {
+                                    Text(if (showDetails) "Ukryj szczegóły pobierania" else "Szczegóły pobierania")
+                                }
+                                if (showDetails) {
+                                    SelectionContainer {
+                                        Text(
+                                            text = diagnostics.describe() + if (candidate.fromCache) "\nCache — bez prób HTTP." else "",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -881,12 +904,14 @@ private fun GeneratorScreen() {
                     containerColor = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer
                 )
             ) {
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.padding(12.dp)
-                )
+                SelectionContainer {
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
             }
         }
     }
