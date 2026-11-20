@@ -50,4 +50,37 @@ class OverpassValidationTest {
         OverpassCacheCodec.writeCacheFile(file, partial, 49.0, 19.0, 51.0, 21.0)
         org.junit.Assert.assertNull(OverpassCacheCodec.readCacheFile(file))
     }
+
+    @Test
+    fun `in-place pruning preserves all referenced nodes regardless of element order`() {
+        val elements = listOf(
+            """{"type":"way","id":10,"nodes":[1,2,1],"tags":{"highway":"tertiary","oneway":"-1"}}""",
+            """{"type":"node","id":1,"lat":50,"lon":20}""",
+            """{"type":"node","id":2,"lat":50.01,"lon":20.01}""",
+            """{"type":"node","id":999,"lat":49,"lon":19}"""
+        )
+        for (order in listOf(elements, elements.reversed())) {
+            val json = "{\"elements\":[${order.joinToString(",")}] }"
+            val reader = object : java.io.StringReader(json) {
+                override fun read(buffer: CharArray, offset: Int, length: Int): Int =
+                    super.read(buffer, offset, minOf(length, 3))
+            }
+            val data = OverpassParser.parse(reader)
+            assertEquals(mapOf(1L to GeoPoint(50.0, 20.0), 2L to GeoPoint(50.01, 20.01)), data.nodes)
+            assertEquals(listOf(1L, 2L, 1L), data.ways.single().nodeIds)
+            assertEquals(WayDirection.REVERSE, data.ways.single().direction)
+        }
+    }
+
+    @Test
+    fun `pruning preserves nodes referenced by an unsupported-direction way as before`() {
+        val data = OverpassParser.parse("""{"elements":[
+            {"type":"way","id":10,"nodes":[1,2],"tags":{"highway":"tertiary","oneway":"alternating"}},
+            {"type":"node","id":1,"lat":50,"lon":20},
+            {"type":"node","id":2,"lat":50.01,"lon":20.01},
+            {"type":"node","id":999,"lat":49,"lon":19}
+        ]}""".reader())
+        assertEquals(setOf(1L, 2L), data.nodes.keys)
+        assertEquals(0, data.ways.size)
+    }
 }

@@ -42,3 +42,6 @@ intellij.xml
 # Kotlin
 .kotlin/
 .artifacts/
+__pycache__/
+*.osm.pbf
+.venv-road-packs/

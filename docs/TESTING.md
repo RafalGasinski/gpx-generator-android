@@ -161,7 +161,7 @@ Na telefonie po wygenerowaniu trasy rozwiń **Szczegóły pobierania**. Przy bł
 historia prób znajduje się w komunikacie. Tekst można zaznaczyć i skopiować.
 Te same informacje są lokalnie w Logcat pod tagiem `Overpass`. Trafienie cache
 pokazuje zero prób HTTP i zero bajtów Overpass; do pomiaru pobierania użyj
-obszaru poza cache lub dotychczasowego resetu czyszczącego cache.
+obszaru poza cache lub przycisku **Wyczyść cache dróg**.
 
 Nie wykonano testów z publicznymi serwerami ani pomiarów na telefonie. Kolejność
 jest początkową preferencją, nie potwierdzonym benchmarkiem. Obszar i zakres
@@ -170,3 +170,472 @@ korzystać z zebranej diagnostyki. Wskaźnik RAM wymaga nadal osobnej poprawki.
 
 Źródła: [operator Private.coffee](https://overpass.kumi.systems/),
 [limity i błędy Overpass](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html).
+
+## Pomiary cache — etap siódmy
+
+Zakres tego etapu to ustalenie źródła różnicy między 48 s próby HTTP a około
+160 s przygotowania danych w teście użytkownika. Router, jego reprezentacja
+grafu, format cache v3, kodek JSON, kolejność odczytu plików i synchroniczny zapis
+pozostają bez zmian. Nie dodano buforowania, indeksu, kompresji ani zapisu w tle.
+
+Logikę plików wydzielono do `OverpassDiskCache`, aby testować pomiary na małych
+plikach tymczasowych bez Android Context, sieci i telefonu. Dziesięć nowych
+testów sprawdza odczyt trafiony i nietrafiony, kilka niepasujących grafów,
+sumowanie rozmiarów, czas mierzony wstrzykniętym zegarem, błędny i przestarzały
+plik, pominięty/nieudany zapis oraz kompletność opisu diagnostycznego.
+
+W podsumowaniu jest teraz **Przygotowanie danych**, zamiast mylącej etykiety
+Sieć/Cache, a pod nim trzy osobne czasy: cache odczyt, HTTP + parsowanie, cache
+zapis. W **Szczegółach pobierania** można skopiować:
+
+- Łączny czas przygotowania i narzut poza trzema etapami.
+- Sprawdzenie cache łącznie, sprzątanie oraz odczyt i odtworzenie grafów.
+- Liczbę znalezionych plików po sprzątaniu, liczbę prób odczytu oraz sumę
+  rozmiarów plików przekazanych do dekodera. Ta suma nie jest liczbą bajtów
+  fizycznie odczytanych: niezgodny format może zostać rozpoznany przed końcem pliku.
+- Trafienie cache, liczbę niepoprawnych plików i błędów odczytu.
+- Czas wszystkich prób HTTP wraz z rozpakowaniem, parsowaniem i walidacją.
+- Zapis cache łącznie, sprzątanie, serializację + zapis z zamknięciem pliku,
+  rozmiar pliku na dysku i wynik WRITTEN/SKIPPED/FAILED.
+
+Czasy korzystają z zegara monotonicznego. GC, planowanie wątków i oczekiwanie
+na dysk są wliczone w etap, w którym wystąpiły; nie są osobno profilowane.
+Przy błędzie pobierania diagnostyka zachowuje statystyki wcześniejszego lookup.
+Nieudany zapis cache jest raportowany, ale nie odrzuca pobranych danych trasy.
+Postęp wyraźnie informuje o rozpoczęciu zapisu po zakończeniu HTTP.
+
+Do pomiaru na telefonie warto porównać próbę z pobraniem z sieci i ponowne
+wyznaczenie z istniejącego cache. Bez czyszczenia cache widoczny będzie koszt
+sprawdzania istniejących plików. Osobny przycisk **Wyczyść cache dróg** usuwa również ten koszt
+z następnego pomiaru. Od etapu ósmego reset punktów nie czyści cache. Dotychczasowy limit 50 MiB i usuwanie plików przed odczytem
+pozostają aktywne; samo wcześniejsze pobranie nie gwarantuje trafienia cache.
+
+Weryfikacja: 92 testy JVM przeszły oraz APK debug zbudowane offline. Nie wykonano
+pomiaru na telefonie; źródło dodatkowych 112 s pozostaje do potwierdzenia.
+
+## Usprawnienie zapisu i testowania — etap ósmy
+
+Pomiar użytkownika potwierdził duży udział zapisu: trasa 92,5 km, przygotowanie
+około 99 s, w tym cache odczyt 2,35 s, HTTP/parsowanie 41,15 s, cache zapis 56 s.
+
+- JSON jest nadal zapisywany strumieniowo w formacie v3, teraz przez bufor
+  64 Ki znaków. Nie budujemy dodatkowej kopii całego dokumentu w RAM.
+- Nowa zawartość powstaje w pliku tymczasowym w tym samym katalogu; dopiero po
+  zamknięciu strumienia zastępuje plik docelowy przez atomowe przeniesienie
+  (fallback do zwykłego zastąpienia, jeżeli system plików nie wspiera ATOMIC_MOVE).
+  Przy błędzie serializacji poprzedni plik pozostaje dostępny, a plik tymczasowy
+  jest usuwany w finally. Test odtworzył uszkodzenie poprzedniego pliku przed
+  poprawką i potwierdza jego zachowanie po zmianie. Zakończenie procesu przez
+  system może pozostawić plik .tmp; nie jest on kandydatem odczytu grafu,
+  a osobne czyszczenie cache usuwa także takie pozostałości.
+- Osobny przycisk **Wyczyść cache dróg** usuwa cache w Dispatchers.IO i zachowuje
+  współrzędne, ustawienia oraz wyznaczoną trasę. Jest nieaktywny podczas
+  generowania lub trwającego czyszczenia. Wynik operacji jest raportowany.
+  **Resetuj punkty i trasę** nie usuwa już cache.
+- Formularz, wynik, postęp oraz scope zadań są utrzymywane przez Activity
+  `GeneratorViewModel` i `viewModelScope`. Rekreacja Activity po obrocie nie
+  tworzy nowego formularza i nie anuluje scope. Długie operacje używają Context
+  aplikacji. Nie jest to odtwarzanie procesu po jego zabiciu przez system.
+- Komunikat błędu trasy zawiera teraz współrzędne oraz ustawienie szutru,
+  aby przy kolejnej nieudanej próbie dało się odtworzyć problem.
+
+Dodano cztery testy: przerwany zapis zachowujący poprzedni cache, osobne
+czyszczenie, zachowanie stanu/scope przez ponowne użycie ViewModelStore oraz
+anulowanie scope po zamknięciu właściciela. Wszystkie **96 testów przeszło**
+i APK debug zbudowane offline. Testy ViewModelStore nie zastępują testu
+faktycznego obrotu Activity na urządzeniu.
+
+Mały ręczny benchmark JVM na komputerze: ten sam Gson JsonWriter, 100 tys.
+syntetycznych węzłów, plik 4 896 071 B; po rozgrzewce trzy próby, zmienna kolejność.
+Bez bufora: 194/141/130 ms, bufor 64 Ki znaków: 69/62/55 ms, mediany 141/62 ms.
+Oba pliki były identyczne bajtowo. To porównanie mechanizmu serializacji,
+nie pomiar całej aplikacji na Androidzie i nie prognoza konkretnego przyspieszenia
+na telefonie. Nie dodano zależnego od czasu testu jednostkowego.
+
+Do sprawdzenia ręcznie: osobno wyczyścić cache, ponowić trasę 92,5 km i porównać
+czas **serializacja i zapis**; obrócić ekran podczas pobierania i po wyznaczeniu;
+sprawdzić, że czyszczenie zachowuje punkty, a reset nie usuwa zapisanych dróg.
+Nie potwierdzono przyczyny zgłoszonego crasha (brak stack trace). Router,
+filtry przejazdu i endpointy pozostają bez zmian. Brak połączenia w górach przy
+wyłączonym szutrze pozostaje do odtworzenia na konkretnych współrzędnych.
+
+Podstawa cyklu życia zadań: [ViewModel](https://developer.android.com/topic/libraries/architecture/viewmodel),
+[korutyny a cykl życia](https://developer.android.com/topic/libraries/architecture/coroutines).
+
+## Strumieniowe parsowanie i rozbicie HTTP — etap dziewiąty
+
+Nowy pomiar użytkownika po buforowaniu cache: domyślna trasa 97,4 km ze szutrem,
+HTTP 11,79 MB, RAM 84,7 MB, total 73 s, przygotowanie 56 s, router 16 s,
+HTTP/parsowanie 56 s, cache zapis 5 s. To inna próba niż poprzednie 92,5 km
+bez szutru; nie jest kontrolowanym benchmarkiem. Podane zaokrąglone czasy etapów
+nie sumują się dokładnie, więc dalsza analiza powinna korzystać z pełnego tekstu
+diagnostyki. Widoczne dotąd HTTP/parsowanie obejmuje również oczekiwanie na serwer
+i strumień danych, a nie wyłącznie pracę nad JSON.
+
+- Bufor gzip zwiększono z domyślnego do 64 KiB, a czytnik znakowy otrzymał bufor
+  64 Ki znaków. Całość nadal jest przetwarzana strumieniowo; brak kopii całego JSON.
+- Końcowe usuwanie nieużywanych węzłów działa w istniejącej mapie. Usunięto drugą
+  pełną mapę, do której dotąd kopiowano referencje. Zestaw węzłów, drogi i ich
+  geometria pozostają te same, również przy węzłach poprzedzających drogi w JSON.
+- Każda próba HTTP pokazuje teraz czas **do nagłówków HTTP**, sumę czasu wewnątrz
+  operacji **odczytu treści** oraz resztę **przetwarzania poza odczytem**.
+  Odczyt mierzony jest na surowej treści, przed dekompresją. Czas odczytu obejmuje
+  także wywołanie zakończone wyjątkiem. Pomiar nie jest dodawany ponownie na warstwie
+  rozpakowanego JSON, więc nie liczymy tego samego oczekiwania dwa razy.
+
+Interpretacja: czas do nagłówków zawiera przygotowanie żądania, połączenie,
+wysłanie i oczekiwanie na odpowiedź, nie sam czas serwera. Czas odczytu to czas
+operacji na strumieniu (łącznie z oczekiwaniem), nie pomiar prędkości łącza.
+Pozostałe przetwarzanie to różnica czasu całej próby oraz dwóch poprzednich
+składników; obejmuje rozpakowanie, dekodowanie, parser, walidację, GC,
+planowanie wątku i zamknięcie zasobów. Nie jest izolowanym czasem CPU parsera.
+Odczyty sumowane są w nanosekundach i dopiero wynik jest przeliczany na ms;
+przy prezentacji może wystąpić różnica zaokrąglenia do 1 ms.
+
+Cztery nowe testy sprawdzają rozbicie czasów na zegarze symulowanym bez czekania,
+pomiar przerwanego odczytu oraz zachowanie zbioru węzłów dla różnej kolejności
+elementów i krótkich porcji czytnika. Wszystkie **100 testów przeszło** i APK debug
+zbudowane offline. Router, reguły przejazdu, format cache i endpointy niezmienione.
+Nie przeprowadzono pomiaru tej zmiany na telefonie i nie zakładamy, że całe
+dotychczasowe 56 s można usunąć optymalizacją lokalnego parsera.
+
+## Dodatkowe niezależne serwery — etap dziesiąty
+
+Uwaga: poniższa lista jest historyczna. Na wyraźne polecenie użytkownika
+usunięto następnie VK Maps; aktualna lista to Dresel -> Private.coffee -> .de.
+Rosyjskich dostawców nie wolno przywracać ani dodawać.
+
+Po kolejnym zgłoszeniu timeoutu .de sprawdzono aktualny wykaz instancji i strony
+operatorów. Nowa domyślna kolejność:
+
+1. `https://ovp.dresel.systems/api/interpreter` — europejska instancja, używana
+   tylko dla całego bbox zawartego w prostokącie 45–55°N, 5–25°E.
+2. `https://overpass.private.coffee/api/interpreter` — globalna.
+3. `https://maps.mail.ru/osm/tools/overpass/api/interpreter` — globalna VK Maps.
+4. `https://overpass-api.de/api/interpreter` — globalna, ostatnia alternatywa.
+
+Prostokąt pierwszego endpointu jest celowo konserwatywnym podzbiorem Europy,
+a nie granicą całego ekstraktu operatora. Obejmuje Polskę, ale bbox wystający
+poza ten prostokąt pomija endpoint regionalny w całości i korzysta z globalnych.
+Nie traktujemy odpowiedzi z serwera o nieodpowiednim pokryciu jako sukcesu.
+Usunięto oddzielny adres `z.overpass-api.de`, aby nie próbować tego samego
+dostawcy przez kolejną nazwę. Każdy adres ma teraz innego dostawcę.
+
+Nie zwiększono limitów 60 s na próbę i 120 s na całe zadanie HTTP. Wyczerpanie
+budżetu może zakończyć zadanie przed odwiedzeniem wszystkich czterech adresów.
+Nie dodano równoległych zapytań, zmian zapytania ani zmian routera.
+
+Sprawdzenie dostępności z tego środowiska: Dresel `/api/status` zwrócił 4 wolne
+sloty, a mały POST `[out:json][timeout:5];node(1);out;` zwrócił poprawny JSON.
+Nie pobierano grafu użytkownika. Status VK Maps zakończył się timeoutem 15 s;
+nie przedstawiamy tego endpointu jako potwierdzonego testem z dużym grafem.
+
+Dodano dwa testy odpowiedzi w pamięci: przejście z awarii instancji europejskiej
+i timeoutu Private.coffee do VK Maps oraz pomijanie regionalnego endpointu dla
+bbox spoza obszaru i przecinającego jego granicę. Zaktualizowano test kolejności.
+Wszystkie **102 testy przeszły** i APK debug zbudowane offline. Testy jednostkowe
+nadal nie korzystają z internetu; wyżej opisane sprawdzenie operatora było
+oddzielną ręczną próbą.
+
+Źródła: [operator Dresel](https://ovp.dresel.systems/),
+[operator Private.coffee](https://overpass.private.coffee/),
+[wykaz instancji i pokrycie VK Maps](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances).
+
+Po pomiarze 45 s do nagłówków / 144 ms odczytu / 6,6 s przetwarzania usunięto
+VK Maps zgodnie z wymaganiem użytkownika. Testy kolejności i fallbacku zostały
+zaktualizowane; liczba testów pozostaje 102. Nie zmieniono query, routera ani
+limitów. Etap do nagłówków dominuje w tej próbie, ale nie rozróżnia DNS, TCP/TLS,
+wysłania, oczekiwania w proxy i pracy/kolejki serwera. Suma odczytów 144 ms nie
+oznacza, że cały transfer trwał 144 ms: pobieranie i przetwarzanie przeplatają się.
+
+## Pobieranie fragmentów i wznowienie — etap jedenasty
+
+Duży bbox jest dzielony deterministycznie na prostokąty do około 1000 km²,
+przez kolejne podziały dłuższego fizycznie boku na pół. Dla przykładu 50–50,5°N /
+20–21°E powstają cztery części. Mały obszar pozostaje pojedynczym zapytaniem.
+Suma prostokątów pokrywa cały poprzedni bbox, bez luk i nakładania wnętrz;
+nie zwężamy korytarza ani nie przycinamy geometrii dróg. Query zachowuje `out body`,
+rekursję do wszystkich węzłów dróg i `out skel qt`. Maksymalnie 64 części;
+większy obszar kończy się czytelnym błędem przed zapytaniami.
+
+`RoadDataDownloader` pobiera części **sekwencyjnie**, łączy je po ID OSM i przekazuje
+jeden kompletny wynik dotychczasowemu routerowi. Każdy poprawny fragment jest
+zapisywany przed przejściem do następnego. Jeśli późniejszy fragment zawiedzie,
+nie przekazujemy częściowego grafu do routingu. Przy ponowieniu tego samego
+żądania gotowe części odczytujemy z cache, a pobieramy brakujące. Poprawne puste
+fragmenty też są zapamiętywane. Błąd zapisu cache pozostaje niekrytyczny dla
+aktualnego wyniku i jest raportowany; taki fragment będzie trzeba pobrać ponownie.
+
+Preferencja serwera jest przenoszona z ostatniej udanej części na kolejne,
+z zachowaniem sprawdzania regionalnego pokrycia. HTTP 429 wyklucza dostawcę
+z reszty bieżącego zadania. Wszystkie części i ponowienia dzielą 120 s czasu
+HTTP/parsowania; pojedynczy Call nadal ma najwyżej 60 s lub pozostały budżet.
+Nie zresetowano limitu dla każdego fragmentu ani nie dodano równoległych zapytań.
+Czas cache i scalania jest raportowany osobno i nie stanowi tego budżetu.
+
+Duplikaty węzłów i dróg z granic usuwane są po ID. Nowe dane sieciowe nadpisują
+nakładające się starsze dane cache; późniejszy fragment cache nie nadpisuje
+świeżych danych sieciowych. Przy kolejnych odpowiedziach sieciowych wygrywa
+ostatnio odczytana reprezentacja ID. Nie gwarantuje to jednej migawki OSM z tej
+samej sekundy: publiczne repliki i cache mogą mieć różną świeżość. Pełne listy
+węzłów każdej przyjętej drogi są zachowane, więc nie tworzymy skrótów przez
+pominięte punkty na granicach.
+
+Zmiany cache:
+
+- Najpierw sprawdzamy metadane całego dotychczasowego obszaru; stary pasujący
+  cache nadal może obsłużyć trasę bez żadnego pobierania i bez ponownego zapisu.
+- Odczyt v3 nagłówka kończy się przed tablicami nodes/ways. Tylko pliki obejmujące
+  żądany obszar są dekodowane; spośród pasujących wybieramy najmniejszy bbox.
+  Wszystkie pliki zapisane naszym dotychczasowym kodekiem v3 są zgodne. To nie
+  jest ogólny import JSON z dowolną kolejnością pól: writer umieszcza nagłówek
+  przed danymi grafu. Uszkodzone/niezgodne wpisy są pomijane lub usuwane.
+- Osobny katalog `overpass_parts_v1` ma budżet 128 MiB, a dawny cache 50 MiB.
+  Czyścimy najstarsze wpisy również po zapisie, chroniąc nowy wpis mieszczący się
+  w budżecie. Zbyt duży pojedynczy plik jest pomijany z diagnostyką. Oba katalogi
+  usuwa przycisk **Wyczyść cache dróg**. Format grafu pozostaje v3, zapis pozostaje
+  buforowany i atomowy, bez budowania całego JSON w pamięci.
+- Nazwa pliku używa SHA-256 pełnych współrzędnych bbox. Zniknęło nadpisywanie
+  różnych obszarów przez zaokrąglenie do dwóch miejsc dziesiętnych.
+- Odczyt nagłówków ma oddzielny licznik i czas. Liczba znalezionych plików jest
+  sumą kolejnych wyszukiwań, nie liczbą unikalnych plików. Rozmiar w statystyce
+  odczytu dotyczy wyłącznie plików przekazanych do dekodera grafu. Zapis raportuje
+  sumę rozmiarów plików zapisanych w danym zadaniu, nie rozmiar pojedynczego pliku.
+
+UI i szczegóły pokazują planowane/gotowe części, cache/sieć, czas scalania,
+liczbę duplikatów oraz liczby unikalnych węzłów i dróg po połączeniu. Każda próba
+HTTP ma własny bbox. Przy niepowodzeniu zachowujemy historię i liczbę ukończonych
+części. Sumy bajtów uwzględniają wszystkie próby HTTP, również nieudane.
+
+Testy: zmodyfikowany test odtworzył dawny odczyt całych niepasujących grafów.
+Dodano 23 testy: 4 planera, 13 pobierania/scalania/wznawiania i 6 dyskowego cache.
+Obejmują m.in. zachowanie drogi przez wspólne węzły graniczne, deduplikację,
+mieszany cache/sieć, błąd po częściowym pobraniu i wznowienie, cache pustych
+wyników, pierwszeństwo świeżego zakazu dostępu nad starszym cache, preferencję
+serwera, 429, wspólny budżet czasu i anulowanie. Wszystkie **125 testów przeszły**
+i APK debug zbudowane offline. Testy używają pamięci i małych plików tymczasowych,
+bez publicznych zapytań i bez telefonu. Router i rosyjskie endpointy nie były
+zmieniane/dodawane; zakaz rosyjskich dostawców pozostaje aktywny.
+
+Ograniczenia tego etapu: limit 1000 km² jest punktem wyjścia do pomiaru,
+nie wynikiem benchmarku na telefonie. Mniejsze zapytania mogą zmniejszyć koszt
+wykonania i odrzucenia przez serwer, ale zwiększają liczbę zapytań i mogą powielić
+geometrię na granicach; pierwszy pełny download nie ma gwarancji przyspieszenia.
+Stały obszar zachowuje jakość pokrycia, a nie zmniejsza całkowitego zestawu dróg.
+To podział względem żądanego bbox, nie stała globalna siatka: zmiana punktów może
+zmienić granice części; częściowe pokrycie pojedynczej części kilkoma plikami
+cache nie jest jeszcze składane bez ponownego zapytania. Zyski z cache są
+najpewniejsze dla ponowienia tej samej trasy. Cache ma TTL 14 dni i ograniczoną
+pojemność, więc ponowne pobranie usuniętych/przeterminowanych części jest możliwe.
+
+Test na telefonie: użyj **Wyczyść cache dróg**, odtwórz trasę około 100 km,
+skopiuj szczegóły pierwszego pobrania oraz ponownego wyznaczenia bez czyszczenia.
+Jeśli pierwsza próba zakończy się timeoutem, ponów ją bez czyszczenia — licznik
+części z cache powinien uwzględnić wcześniej zapisany postęp.
+
+Podstawa doboru mniejszych zapytań: [zasoby i limity Overpass](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html).
+Geometria: [bbox a przycinanie wyników](https://dev.overpass-api.de/overpass-doc/en/full_data/bbox.html).
+
+
+### Opcjonalny overpass.ch do testów
+
+W ignorowanym przez Git pliku `local.properties` dodaj
+`overpass.ch.apiKey=TWOJ_KLUCZ` i ponownie zbuduj wariant debug.
+Alternatywnie ustaw zmienną środowiskową `OVERPASS_CH_API_KEY` podczas budowania
+(ma pierwszeństwo). Klucz można uzyskać na https://overpass.ch/pricing.
+Nie wklejaj go do kodu ani logów. Konfiguracja jest tylko dla debug; release
+pozostaje bez klucza. Klucz jest możliwy do wydobycia z APK debug, więc nie
+udostępniaj takiego APK publicznie.
+
+Z kluczem `https://api.overpass.ch/v1/interpreter` jest pierwszym endpointem,
+a dotychczasowi dostawcy pozostają awaryjni. Bez klucza lista się nie zmienia.
+Uwierzytelnienie: nagłówek `X-API-Key`, bez sekretu w URL i diagnostyce.
+Test izolowany sprawdza nagłówek, fallback po 502 i brak klucza u kolejnego
+operatora. Nie wykonano próby z rzeczywistym kluczem ani benchmarku usługi.
+Plan Free jest do testów niekomercyjnych; ma niższy priorytet niż płatne zapytania,
+więc nie gwarantuje eliminacji timeoutów. Szczegóły: https://overpass.ch/docs.
+
+
+### Aktualny etap: własne paczki OSM zamiast importu map OsmAnd
+
+Użytkownik rezygnuje ze ścieżki OsmAnd: Android blokuje dostęp do danych,
+zmiana katalogu nie działa, a eksport map w jego wersji jest pusty. UI źródła
+zostało zastąpione wyborem Overpass / Paczki OSM offline. Na wyraźne polecenie
+użytkownika usunięto czytniki i importery OBF/OSF oraz ich testy i fixture.
+Nie ma obsługi pobierania ani importowania map OsmAnd. Test importu paczek
+sprawdza odrzucanie obu rozszerzeń. Nie rozwijać ponownie tej ścieżki.
+Nawigacyjne przekazywanie GPX do OsmAnd i innych aplikacji nadal działa jak wcześniej.
+Nie kasowano danych starych importów; obecne paczki są w osobnym road_packs.
+
+Nowy format .gpxroads, budowanie z PBF i instrukcja regeneracji:
+[tools/road_packs/README.md](../tools/road_packs/README.md).
+Przetwarzanie PBF odbywa się na komputerze. Na Androidzie są tylko prywatna
+kopia paczki i indeksowany odczyt potrzebnych fragmentów. OSM node IDs są
+zachowane; nie scala się różnych węzłów przez podobne/równe współrzędne.
+Router, snapowanie i builder grafu nie zostały zmienione. Zakazy skrętu,
+bariery i conditional access pozostają ograniczeniami dotychczasowego routera.
+Źródło nie korzysta z HTTP ani cache Overpass, nie ma automatycznego fallbacku.
+Podkład mapy/geokodowanie pozostają osobnymi funkcjami sieciowymi.
+
+Producent musi dostarczyć dane dla całego deklarowanego prostokąta. Czytnik
+sprawdza pokrycie query sumą tych prostokątów z wykrywaniem luk; nie jest w stanie
+udowodnić kompletności wyciągu PBF na podstawie samego manifestu. Weryfikacja
+SHA-256 wykrywa uszkodzenie danych, nie podpisuje ani nie uwierzytelnia paczki.
+Import waliduje indeks i sumy wszystkich fragmentów strumieniowo, a dopiero potem
+atomowo podmienia plik. Walidacja topologii danego fragmentu następuje przy
+odczycie. Błąd nie zwraca grafu częściowego. Niezgodne wersje tych samych ID
+w kilku paczkach powodują jawny błąd zamiast cichego wyboru danych.
+
+Dodano 14 izolowanych testów JVM paczek i 5 testów Python, w tym prawdziwy mini
+XML OSM przetwarzany przez pyosmium bez sieci. Mały syntetyczny plik fixture
+utworzony przez builder Python jest odczytywany przez Kotlin i istniejący
+router; test obejmuje granice fragmentów, ID, dostęp, kierunkowość i szuter.
+Inne testy obejmują odczyt tylko potrzebnego fragmentu, uszkodzenia, brak indeksu,
+wersję, licencję, luki w pokryciu, konflikty współrzędnych, import i anulowanie.
+
+Gotowy artefakt .artifacts/road-packs/beskidy-test.gpxroads: 8 375 888 B,
+15 fragmentów, 57 145 unikalnych dróg w całej paczce. Pokrycie:
+(49.64,19.09,50.05,20.15). Dane z Geofabrik (wyciągi Małopolska + Śląsk),
+oba PBF ze znacznikiem 2026-11-19T21:22:20Z, przetworzone 2026-11-20.
+Dokładne URL i SHA-256 plików PBF zawiera manifest, kopia metryki i wynik próby
+znajdują się w .artifacts/road-packs/verification.json. Dane wynikowe ODbL 1.0,
+© OpenStreetMap contributors. Atrybucja w UI, manifeście, diagnostyce i GPX.
+Nie używamy serwerów map OsmAnd; rosyjscy dostawcy nadal wykluczeni.
+
+Jednorazowa próba rzeczywistego artefaktu przez czytnik i obecny router na JVM:
+start (49.9961,20.0358), meta (49.6892,19.2058), szuter wyłączony.
+Odczyt 15 fragmentów, wynik 565 761 węzłów / 49 809 dróg; 8 372 661 B
+skompresowanych fragmentów / 17 453 652 B binarnych danych; przygotowanie 0,84 s,
+build + router 0,892 s. Trasa 100,587158 km, 4428 punktów; wynikowy GPX zapisano
+w .artifacts/road-packs/beskidy-test-route.gpx i sprawdzono poprawność XML.
+To pomiar na komputerze, nie obietnica osiągów na Androidzie. Test jednorazowy
+usunieto z domyślnego zestawu, aby nie uzależniać go od pobranych danych.
+
+Test na telefonie: zainstaluj nowy APK, skopiuj plik .gpxroads do Pobranych,
+wybierz Paczki OSM offline → Dodaj paczkę .gpxroads i zaimportuj cały plik.
+Wyznacz domyślną trasę bez szutru, sprawdź GPX i porównaj czas przygotowania,
+routera i RAM. Przy kolejnych pinezkach poza obszarem paczki oczekiwany jest
+komunikat o brakującym pokryciu. Nie dodano katalogu pobierania ani aktualizacji
+paczek; to następny etap po potwierdzeniu na telefonie.
+
+Końcowa walidacja paczek: 166 testów JVM i 5 testów Python przeszło;
+0 pominiętych. APK debug zbudowany offline, git diff --check bez błędów.
+
+Porządkowanie po rezygnacji z OsmAnd: usunięto 3 pliki produkcyjne OBF/OSF
+oraz 4 pliki testowe/fixture (26 testów porzuconej funkcji). Pozostałe 140
+testów JVM przeszło, 0 pominiętych; APK debug zbudowano offline. Test paczek
+sprawdza odrzucanie rozszerzeń obf i osf. Integracja otwierania GPX w OsmAnd
+pozostała bez zmian.
+
+
+### Diagnostyka sterty i etapów wyznaczania trasy
+
+Po potwierdzeniu użytkownika (paczka działa, około 11 s i dawne wskazanie 78 MB)
+usunięto heurystykę RAM: nie podmieniamy przyrostu sterty >50 MiB szacunkiem
+grafu, nie obcinamy ujemnej różnicy po GC do 0.1 MiB. RouteCandidate zawiera
+HeapUsage: zajęta sterta przed/po, podpisana różnica, najwyższa zaobserwowana
+wartość i limit Runtime.maxMemory(). Jednostki w UI to MiB, nie MB.
+
+HeapMonitor pobiera próbkę co 100 ms na jednym wątku daemon, dodatkowo po
+przygotowaniu danych, zbudowaniu grafu i na końcu. Używa Runtime.totalMemory()
+minus freeMemory(). To zajęta sterta Java/Kotlin całej aplikacji, nie wszystkie
+alokacje zadania, nie natywna pamięć procesu i nie Android PSS. Próbkowanie
+może pominąć krótki szczyt. Nie wywołujemy GC. Zakończenie, błąd i anulowanie
+zamyka sampler przez use/finally; wynik po finish jest niezmienny.
+
+Czasy liczymy monotonicznym nanoTime: osobno przygotowanie danych, sama budowa
+grafu, dopasowanie pinezek razem z przygotowaniem wirtualnych połączeń oraz
+AStarRouter.findPath (w tym jego odtworzenie śladu). W RoadRoutePlanner dodano
+wyłącznie odczyty zegara i pola wyniku; logika algorytmów, graf i wybierana
+ścieżka nie są zmienione. Końcowe usuwanie sąsiednich równych punktów i narzut
+koordynacji wchodzą w czas łączny, więc suma zaokrąglonych etapów nie musi być
+idealnie równa total. routerTimeMs zachowuje dawny agregat graf+planner;
+UI pokazuje już rozbite etapy, a nie nazywa całego agregatu samym A*.
+
+Trzy testy HeapRecorder nie używają zegara, sieci ani sleep: zachowanie
+zaobserwowanego maksimum po GC, ujemna różnica, próbka końcowa przy zadaniu
+krótszym od interwału oraz brak dopisywania alokacji po finish. Łącznie 143
+testy JVM przeszły, 0 pominiętych; APK debug zbudowano offline.
+
+Test na telefonie: powtórz tę samą trasę bez szutru i przekaż przed/po/maksimum/
+limit sterty oraz czasy danych/grafu/dopasowania/A*. Dawnego 78 MB nie porównuj
+bezpośrednio z nowym maksimum sterty. Ta zmiana poprawia pomiar, nie deklaruje
+obniżenia zużycia RAM ani skrócenia czasu trasowania.
+
+
+### Pierwsza optymalizacja pamięci odczytu paczek
+
+Pomiar telefonu po poprawieniu diagnostyki: różnica +217,5 MiB, po zadaniu
+231,1 MiB, zaobserwowane maksimum 231,1 MiB, limit 256 MiB. Dane 5,89 s,
+budowa grafu 1,158 s, dopasowanie 2,354 s, A* 1,878 s. Zapasu do limitu
+pozostaje około 24,9 MiB; maksimum próbkowane może pominąć krótki skok.
+
+Zmiany wyłącznie w odczycie i koordynacji danych:
+- Referencje węzłów dróg z paczki przechowuje LongArray z niezmiennym widokiem
+  List<Long> (PackedNodeIds). Bez stałego osobnego obiektu Long na referencję.
+  Indeksowanie może nadal chwilowo boxować wartości; graf pozostaje obiektowy.
+- Sprawdzenie bbox drogi wykonuje jeden przebieg po jej węzłach, bez pomocniczej
+  listy GeoPoint i obiektu RoadBounds na każdą drogę. Scalanie zachowuje walidację
+  wszystkich współrzędnych, także dla zduplikowanych dróg.
+- Przygotowanie danych i grafu jest osobną funkcją. Do fazy routingu zwracamy
+  graf i lekką metrykę, bez przechowywania źródłowych list dróg w tym samym
+  zakresie przez całe A*. Wspólne węzły są nadal używane przez graf. Nie wymuszamy
+  GC i nie deklarujemy natychmiastowego oddania nieosiągalnych obiektów.
+
+Format .gpxroads i same pliki paczek nie zmieniły się. Bez zmian implementacji
+A*, snapowania, buildera grafu, obszaru i filtrowania dróg. Izolowany test
+regresyjny pokrywa OSM ID powyżej dokładnej precyzji Double, równość/hashCode/
+subList widoku List i użycie go przez obecny router. Dotychczasowe testy walidacji,
+deduplikacji i konfliktów nadal obowiązują.
+
+Jednorazowy test rzeczywistej paczki Beskidy na JVM: 565 761 węzłów, 49 809 dróg;
+trasa 100,587158 km. Każdy z 4428 punktów śladu GPX jest dokładnie równy punktowi
+sprzed zmian (porównanie z zapisanym artefaktem GPX). To nie pomiar oszczędności
+RAM na Androidzie. Tymczasowy test danych pobranych usunięto z normalnego zestawu.
+Wymagany pomiar telefonu: przed/po/maksimum/limit i czasy tej samej trasy.
+Nie trzeba ponownie importować paczki.
+
+Walidacja: 144 testy JVM przeszły, 0 pominiętych; APK debug zbudowany offline.
+
+
+### Profilowanie pamięci przed kolejną zmianą reprezentacji grafu
+
+Ostatnia optymalizacja czytnika nie wykazała poprawy w teście telefonu:
+zaobserwowane maksimum 233,3 MiB i podobne czasy. Użytkownik wspomniał też
+około 12 MB w trybie HTTP, po czym doprecyzował, że było to na starej wersji
+aplikacji. Nie pamięta dokładnego pola ani cache/HTTP. Nie traktujemy tego
+jako porównania maksimum obecnej wersji: stary wskaźnik był przyrostem sterty
+lub szacunkiem, obecne maksimum jest zajętością całej sterty Java/Kotlin.
+
+Sprawdzono ADB: po uruchomieniu poza sandboxem lista urządzeń jest pusta.
+Nie zebrano dumpu z telefonu ani profilu jego ART. Wdrożono osobny opt-in task
+:app:profileRoadMemory i RoadMemoryProfile; standardowy testDebugUnitTest
+wyklucza tę klasę, więc nadal nie wymaga rzeczywistych paczek ani sieci.
+Nie zmieniono algorytmu, grafu ani produkcyjnego kodu aplikacji w tym etapie.
+
+Na HotSpot JVM 512 MiB, rzeczywista paczka Beskidy i domyślne pinezki bez
+szutru: baza 7,80 MiB żywych obiektów; źródło 69,51; graf+źródło 167,57;
+sam graf 158,61; graf+wynik po trasowaniu i GC 159,02. Koszt samego grafu
+ponad bazę około 150,82 MiB. Zwolnienie list źródłowych około 8,96 MiB.
+Histogramy pokazują 941 164 krawędzie (43,08 MiB), wpisy HashMap 31,87 MiB,
+Long 23,83 MiB, GeoPoint 17,27 MiB, tablice referencji 14,66 MiB,
+ArrayList 10,85 MiB i tablice kubełków map 8,12 MiB. To rozmiary samych
+obiektów wszystkich klas procesu w danym stanie; nie rozmiary rekurencyjne
+ani prognoza identycznych rozmiarów na ART. Te kategorie nie są całą stertą.
+
+W samym routingu obserwowany szczyt zajętej sterty 245,61 MiB. Nie utożsamiamy
+całej różnicy ze strukturami A*, bo obejmuje również nieposprzątane obiekty.
+Histogramy są mierzone po GC wyłącznie w profilerze. Nie dodano GC do aplikacji.
+Potwierdzono dokładną zgodność 4428 punktów z dotychczasowym GPX, 100,587158 km.
+Raport czytelny dla użytkownika: paczki-testowe/profil-pamieci.md;
+pełne dane .artifacts/memory-profile/report.json i histogramy.
+
+Wniosek: następny istotny etap to oszczędniejsza reprezentacja struktur grafu,
+zwłaszcza map/list, a nie kolejne poprawki ZIP. Przed zmianą należy zachować
+kolejność iteracji tam, gdzie wpływa na tie-breaking snapowania lub pierwszą
+szerokość węzła używaną do obliczania odległości. Każdy wariant porównać z
+referencją na pełnym GPX, pamięci i czasie. Nie wdrożono jeszcze takiej zmiany.
+Weryfikacja narzędzia profilującego przeszła; 144 normalne testy JVM bez
+pominięć i APK debug także przeszły offline. Do porównania źródeł na telefonie
+potrzebna ta sama obecna wersja i te same pola przed/po/maksimum/limit,
+z oznaczeniem HTTP vs cache oraz resetem procesu między przebiegami.

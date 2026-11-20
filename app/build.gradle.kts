@@ -1,7 +1,18 @@
+import java.util.Properties
+import org.gradle.api.tasks.testing.Test
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+val localSettings = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+val overpassChKey = providers.environmentVariable("OVERPASS_CH_API_KEY")
+    .orElse(provider { localSettings.getProperty("overpass.ch.apiKey", "") }).get().trim()
+require(overpassChKey.all { it.isLetterOrDigit() || it in "-_." }) {
+    "overpass.ch.apiKey contains unsupported characters"
 }
 android {
     namespace = "pl.example.gpxgenerator"
@@ -21,13 +32,23 @@ android {
         jvmTarget = "17"
     }
     buildFeatures {
+        buildConfig = true
         compose = true
         aidl = true
+    }
+    buildTypes {
+        getByName("debug") {
+            buildConfigField("String", "OVERPASS_CH_API_KEY", "\"$overpassChKey\"")
+        }
+        getByName("release") {
+            buildConfigField("String", "OVERPASS_CH_API_KEY", "\"\"")
+        }
     }
 }
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.3")
     implementation(platform("androidx.compose:compose-bom:2025.02.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
@@ -37,4 +58,24 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
+}
+
+// Keep real-data profiling opt-in; the normal unit suite stays small and network-independent.
+tasks.withType<Test>().configureEach {
+    if (name == "testDebugUnitTest") exclude("**/RoadMemoryProfile.class")
+}
+tasks.register<Test>("profileRoadMemory") {
+    group = "verification"
+    description = "Profile a local road pack on HotSpot JVM; does not download data or run on Android."
+    val unit = tasks.named<Test>("testDebugUnitTest")
+    testClassesDirs = unit.get().testClassesDirs
+    classpath = unit.get().classpath
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    include("**/RoadMemoryProfile.class")
+    systemProperty("road.profile.pack", providers.gradleProperty("roadProfilePack")
+        .orElse(rootProject.file("paczki-testowe/beskidy-test.gpxroads").absolutePath).get())
+    systemProperty("road.profile.output", rootProject.file(".artifacts/memory-profile").absolutePath)
+    maxHeapSize = "512m"
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
 }

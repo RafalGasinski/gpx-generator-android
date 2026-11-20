@@ -2,11 +2,13 @@ package pl.example.gpxgenerator.network
 
 import android.content.Context
 import android.util.Log
+import pl.example.gpxgenerator.BuildConfig
 import pl.example.gpxgenerator.model.GeoPoint
 
-/** Android cache and logging adapter; HTTP behaviour is tested independently. */
+/** Android adapters only; the download/cache orchestration is tested on the JVM. */
 object OverpassClient {
-    private val network = OverpassNetwork()
+    private val network = OverpassNetwork(
+        endpoints = OverpassNetwork.endpointsForTesting(BuildConfig.OVERPASS_CH_API_KEY))
 
     fun fetchRoadsInBoundingBox(
         context: Context,
@@ -15,20 +17,17 @@ object OverpassClient {
         onProgress: (String) -> Unit = {}
     ): OverpassResponseData {
         val bounds = RoadBounds.around(start, end)
-        onProgress("Sprawdzanie lokalnej pamięci podręcznej...")
-        val cached = OverpassCacheManager.getCachedData(context,
-            bounds.minLat, bounds.minLon, bounds.maxLat, bounds.maxLon)
-        if (cached != null) {
-            onProgress("Odczytano drogi z cache — bez pobierania danych Overpass.")
-            return cached.data.copy(fromCache = true, payloadSizeBytes = 0,
-                diagnostics = OverpassDiagnostics(bounds, emptyList()))
-        }
-
+        val downloader = RoadDataDownloader(network,
+            partCache = OverpassCacheManager.partCache(context),
+            legacyCache = OverpassCacheManager.legacyCache(context))
         Log.i("Overpass", bounds.describe())
-        val data = network.fetch(bounds, onProgress) { Log.i("Overpass", it.describe()) }
-        // fetch returns only after parsing and validation; failed/partial responses never reach the cache.
-        OverpassCacheManager.saveToCache(context, data,
-            bounds.minLat, bounds.minLon, bounds.maxLat, bounds.maxLon)
-        return data
+        try {
+            val data = downloader.fetch(bounds, onProgress) { Log.i("Overpass", it.describe()) }
+            Log.i("Overpass", requireNotNull(data.diagnostics).describe())
+            return data
+        } catch (e: OverpassFetchException) {
+            Log.i("Overpass", e.diagnostics.describe())
+            throw e
+        }
     }
 }

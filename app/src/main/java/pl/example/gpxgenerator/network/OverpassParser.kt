@@ -110,15 +110,9 @@ internal object OverpassParser {
             }
         }
 
-        val activeNodes = HashMap<Long, GeoPoint>(referencedNodeIds.size)
-        for (nodeId in referencedNodeIds) {
-            val pt = tempNodes[nodeId]
-            if (pt != null) {
-                activeNodes[nodeId] = pt
-            }
-        }
-
-        return OverpassResponseData(activeNodes, ways, fromCache = false)
+        // Keep exactly the same referenced nodes without allocating a second full-size map.
+        tempNodes.keys.retainAll(referencedNodeIds)
+        return OverpassResponseData(tempNodes, ways, fromCache = false)
     }
 
 }

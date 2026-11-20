@@ -52,7 +52,8 @@ object GpxExporter {
      xsi:schemaLocation="http://www.topografix.com/GPX/1/1 http://www.topografix.com/GPX/1/1/gpx.xsd">
   <metadata>
     <name>$escapedName</name>
-    <desc>Trasa motocyklowa wyznaczona po drogach bocznych (bez A/S/DK)</desc>
+    <desc>Trasa motocyklowa wyznaczona po drogach bocznych (bez A/S/DK). Dane: © OpenStreetMap contributors, ODbL 1.0.</desc>
+    <link href="https://www.openstreetmap.org/copyright"><text>OpenStreetMap — źródło danych i licencja</text></link>
     <time>$nowStr</time>
   </metadata>
 

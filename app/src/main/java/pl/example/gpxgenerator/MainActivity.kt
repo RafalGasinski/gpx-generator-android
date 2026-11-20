@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,6 +39,7 @@ import pl.example.gpxgenerator.routing.RouteRequest
 import pl.example.gpxgenerator.routing.WebNavHelper
 import pl.example.gpxgenerator.ui.MapSelectionMode
 import pl.example.gpxgenerator.ui.OsmMapView
+import pl.example.gpxgenerator.ui.OfflineRoadSource
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -45,6 +47,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         OsmAndHelper.bindAidlService(this)
+        val generatorViewModel = ViewModelProvider(this)[GeneratorViewModel::class.java]
 
         setContent {
             MaterialTheme {
@@ -52,7 +55,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    GeneratorScreen()
+                    GeneratorScreen(generatorViewModel)
                 }
             }
         }
@@ -74,36 +77,38 @@ private val PRESETS = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GeneratorScreen() {
+private fun GeneratorScreen(model: GeneratorViewModel) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val applicationContext = context.applicationContext
+    val scope = model.taskScope
 
-    var startQuery by remember { mutableStateOf("Kraków") }
-    var endQuery by remember { mutableStateOf("Żywiec") }
+    var startQuery by model.startQuery
+    var endQuery by model.endQuery
 
-    var startPoint by remember { mutableStateOf<GeoPoint?>(GeoPoint(49.9961, 20.0358)) }
-    var endPoint by remember { mutableStateOf<GeoPoint?>(GeoPoint(49.6892, 19.2058)) }
+    var startPoint by model.startPoint
+    var endPoint by model.endPoint
 
-    var startCoordText by remember { mutableStateOf("49.9961, 20.0358") }
-    var endCoordText by remember { mutableStateOf("49.6892, 19.2058") }
+    var startCoordText by model.startCoordText
+    var endCoordText by model.endCoordText
 
-    var showAdvancedCoords by remember { mutableStateOf(false) }
+    var showAdvancedCoords by model.showAdvancedCoords
 
-    var mapSelectionMode by remember { mutableStateOf(MapSelectionMode.SET_START) }
-    var allowGravel by remember { mutableStateOf(false) }
+    var mapSelectionMode by model.mapSelectionMode
+    var allowGravel by model.allowGravel
 
-    var isLoading by remember { mutableStateOf(false) }
-    var liveProgressText by remember { mutableStateOf("Przygotowywanie...") }
+    var isLoading by model.isLoading
+    var liveProgressText by model.liveProgressText
 
-    var isSearchingStart by remember { mutableStateOf(false) }
-    var isSearchingEnd by remember { mutableStateOf(false) }
+    var isSearchingStart by model.isSearchingStart
+    var isSearchingEnd by model.isSearchingEnd
 
-    var startSearchResults by remember { mutableStateOf<List<SearchResultAddress>>(emptyList()) }
-    var endSearchResults by remember { mutableStateOf<List<SearchResultAddress>>(emptyList()) }
+    var startSearchResults by model.startSearchResults
+    var endSearchResults by model.endSearchResults
 
-    var currentCandidate by remember { mutableStateOf<RouteCandidate?>(null) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var isError by remember { mutableStateOf(false) }
+    var currentCandidate by model.currentCandidate
+    var statusMessage by model.statusMessage
+    var isError by model.isError
+    var isClearingCache by model.isClearingCache
 
     val osmandStatus = remember { mutableStateOf(OsmAndHelper.checkOsmAndStatus(context)) }
     val installedNavApps = remember { mutableStateOf(NavAppDetector.getInstalledNavApps(context)) }
@@ -177,7 +182,7 @@ private fun GeneratorScreen() {
                         }
                         OsmAndStatus.NotInstalled -> {
                             Text(
-                                text = "Brak zainstalowanej aplikacji OsmAnd! Zainstaluj OsmAnd ze Sklepu Google Play.",
+                                text = "OsmAnd nie jest zainstalowany. Możesz zapisać GPX lub otworzyć go w innej aplikacji.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer
                             )
@@ -226,7 +231,7 @@ private fun GeneratorScreen() {
                         onClick = {
                             scope.launch {
                                 isSearchingStart = true
-                                val res = GeocoderHelper.findAddress(context, startQuery)
+                                val res = GeocoderHelper.findAddress(applicationContext, startQuery)
                                 startSearchResults = res
                                 isSearchingStart = false
                                 if (res.isNotEmpty()) {
@@ -235,7 +240,7 @@ private fun GeneratorScreen() {
                                     startCoordText = String.format(Locale.US, "%.4f, %.4f", top.point.latitude, top.point.longitude)
                                     resetCandidateState()
                                 } else {
-                                    Toast.makeText(context, "Nie znaleziono adresu dla: $startQuery", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(applicationContext, "Nie znaleziono adresu dla: $startQuery", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
@@ -294,7 +299,7 @@ private fun GeneratorScreen() {
                         onClick = {
                             scope.launch {
                                 isSearchingEnd = true
-                                val res = GeocoderHelper.findAddress(context, endQuery)
+                                val res = GeocoderHelper.findAddress(applicationContext, endQuery)
                                 endSearchResults = res
                                 isSearchingEnd = false
                                 if (res.isNotEmpty()) {
@@ -303,7 +308,7 @@ private fun GeneratorScreen() {
                                     endCoordText = String.format(Locale.US, "%.4f, %.4f", top.point.latitude, top.point.longitude)
                                     resetCandidateState()
                                 } else {
-                                    Toast.makeText(context, "Nie znaleziono adresu dla: $endQuery", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(applicationContext, "Nie znaleziono adresu dla: $endQuery", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         },
@@ -495,6 +500,8 @@ private fun GeneratorScreen() {
             }
         }
 
+        OfflineRoadSource(model, onSourceChanged = { resetCandidateState() })
+
         // Sekcja Preferencji Drogowych
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -600,13 +607,14 @@ private fun GeneratorScreen() {
                             statusMessage = null
                             currentCandidate = null
                             liveProgressText = "Rozpoczynanie trasowania..."
+                            var requestDetails = "Start: $startCoordText; meta: $endCoordText; szuter: $allowGravel"
 
                             runCatching {
                                 // 1. Rozstrzyganie punktu Start
                                 var activeStart = startPoint
                                 if (activeStart == null) {
                                     if (startQuery.isNotBlank() && !startQuery.startsWith("Punkt z mapy")) {
-                                        activeStart = GeocoderHelper.findAddress(context, startQuery).firstOrNull()?.point
+                                        activeStart = GeocoderHelper.findAddress(applicationContext, startQuery).firstOrNull()?.point
                                     }
                                 }
                                 val finalStart = activeStart ?: parseGeoPoint(startCoordText)
@@ -616,16 +624,20 @@ private fun GeneratorScreen() {
                                 var activeEnd = endPoint
                                 if (activeEnd == null) {
                                     if (endQuery.isNotBlank() && !endQuery.startsWith("Punkt z mapy")) {
-                                        activeEnd = GeocoderHelper.findAddress(context, endQuery).firstOrNull()?.point
+                                        activeEnd = GeocoderHelper.findAddress(applicationContext, endQuery).firstOrNull()?.point
                                     }
                                 }
                                 val finalEnd = activeEnd ?: parseGeoPoint(endCoordText)
                                 endPoint = finalEnd
 
                                 val prefs = RoutePreferences(avoidHighways = true, allowGravel = allowGravel, profile = "motorcycle")
+                                requestDetails = "Start: ${finalStart.latitude}, ${finalStart.longitude}; " +
+                                    "meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}"
 
                                 val candidate = withContext(Dispatchers.IO) {
-                                    RouteCandidateGenerator.generateRealRoadRoute(context, finalStart, finalEnd, prefs) { progressMsg ->
+                                    RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
+                                        offlinePacks = if (model.useOfflineRoads.value) model.offlinePacks.value.map { it.file } else null
+                                    ) { progressMsg ->
                                         scope.launch(Dispatchers.Main) {
                                             liveProgressText = progressMsg
                                         }
@@ -634,21 +646,25 @@ private fun GeneratorScreen() {
 
                                 currentCandidate = candidate
                                 isError = false
-                                val sourceTag = if (candidate.fromCache) "⚡ Cache" else "🌐 Network"
+                                val sourceTag = if (candidate.offlineDiagnostics != null) "Paczki OSM offline"
+                                    else if (candidate.fromCache) "⚡ Cache" else "🌐 Network"
                                 val totalSec = candidate.executionTimeMs / 1000.0
                                 statusMessage = "Pomyślnie wyznaczono trasę! [$sourceTag w %.2f s]. Dystans: %.1f km.".format(
                                     totalSec,
                                     candidate.estimatedDistanceKm
                                 )
                             }.onFailure { err ->
+                                if (err is kotlinx.coroutines.CancellationException) throw err
                                 isError = true
                                 currentCandidate = null
-                                statusMessage = "Błąd trasowania [${err.javaClass.simpleName}]: ${err.message}"
+                                statusMessage = "Błąd trasowania [${err.javaClass.simpleName}]: ${err.message}\n$requestDetails"
                             }
                             isLoading = false
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isClearingCache && !model.isImportingMap.value && model.roadSourceInitialized.value &&
+                        (!model.useOfflineRoads.value || model.offlinePacks.value.isNotEmpty())
                 ) {
                     Text("Wygeneruj trasę po drogach", fontSize = 16.sp, modifier = Modifier.padding(vertical = 4.dp))
                 }
@@ -663,15 +679,39 @@ private fun GeneratorScreen() {
                         endCoordText = "49.6892, 19.2058"
                         allowGravel = false
                         mapSelectionMode = MapSelectionMode.SET_START
-                        pl.example.gpxgenerator.network.OverpassCacheManager.clearAllCache(context)
                         resetCandidateState()
-                        Toast.makeText(context, "Zresetowano punkty, trasę i wyczyszczono pamięć podręczną.", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Zresetowano punkty i trasę. Cache zachowany.", Toast.LENGTH_SHORT).show()
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isClearingCache
                 ) {
-                    Text("🧹 Wyczyść / Resetuj trasę")
+                    Text("Resetuj punkty i trasę")
                 }
             }
+        }
+
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    isClearingCache = true
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            pl.example.gpxgenerator.network.OverpassCacheManager.clearAllCache(applicationContext)
+                        }
+                        isError = result.isFailure
+                        statusMessage = result.fold(
+                            onSuccess = { "Wyczyszczono cache dróg. Punkty i wyznaczona trasa zostały zachowane." },
+                            onFailure = { "Nie udało się wyczyścić cache: ${it.message}" }
+                        )
+                    } finally {
+                        isClearingCache = false
+                    }
+                }
+            },
+            enabled = !isLoading && !isClearingCache,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (isClearingCache) "Czyszczenie cache..." else "Wyczyść cache dróg")
         }
 
         // Podsumowanie wygenerowanej trasy i Diagnostyka Zasobów
@@ -718,7 +758,9 @@ private fun GeneratorScreen() {
 
                     val payloadKb = candidate.payloadSizeBytes / 1024.0
                     val payloadMb = payloadKb / 1024.0
-                    val payloadText = if (candidate.fromCache) {
+                    val payloadText = if (candidate.offlineDiagnostics != null) {
+                        "0 B (drogi z lokalnych paczek OSM)"
+                    } else if (candidate.fromCache) {
                         "0 KB (Odczytano z pamięci podręcznej)"
                     } else if (payloadMb >= 1.0) {
                         "%.2f MB (%d B)".format(payloadMb, candidate.payloadSizeBytes)
@@ -728,7 +770,6 @@ private fun GeneratorScreen() {
 
                     val totalSec = candidate.executionTimeMs / 1000.0
                     val fetchSec = candidate.fetchTimeMs / 1000.0
-                    val routerSec = candidate.routerTimeMs / 1000.0
 
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
@@ -743,17 +784,46 @@ private fun GeneratorScreen() {
                                 text = "🌐 Odczytana treść HTTP (wszystkie próby): $payloadText",
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                             )
+                            candidate.heapUsage?.let { heap ->
+                                val mib = 1024.0 * 1024.0
+                                Text(
+                                    text = "🧠 Sterta Java/Kotlin: przed %.1f MiB → po %.1f MiB (różnica %+.1f MiB)".format(
+                                        heap.beforeBytes / mib, heap.afterBytes / mib, heap.differenceBytes / mib),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                                Text(
+                                    text = "Zaobserwowane maksimum: %.1f MiB; limit sterty: %.0f MiB (próbki co %d ms)".format(
+                                        heap.sampledMaxBytes / mib, heap.limitBytes / mib, heap.intervalMs),
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text("Pomiar sterty całej aplikacji; nie obejmuje pamięci natywnej. Krótkie skoki mogą nie trafić w próbkę.",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
                             Text(
-                                text = "🧠 Alokacja sterty RAM: %.1f MB".format(candidate.ramUsedMb),
+                                text = "⏱️ Czas łączny: %.2f s | Przygotowanie danych: %.2f s".format(totalSec, fetchSec),
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
-                                text = "⏱️ Czas łączny: %.2f s (Sieć/Cache: %.2f s | A* Router: %.3f s)".format(
-                                    totalSec, fetchSec, routerSec
-                                ),
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                                text = "Budowanie grafu: %.3f s | Dopasowanie punktów: %.3f s | A*: %.3f s".format(
+                                    candidate.graphBuildTimeMs / 1000.0, candidate.snapTimeMs / 1000.0, candidate.aStarTimeMs / 1000.0),
+                                style = MaterialTheme.typography.bodySmall
                             )
+                            candidate.offlineDiagnostics?.let { diagnostics ->
+                                SelectionContainer {
+                                    Text(diagnostics.describe(), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                             candidate.overpassDiagnostics?.let { diagnostics ->
+                                diagnostics.download?.let { download ->
+                                    Text(
+                                        text = "Obszar: ${download.completedParts}/${download.plannedParts} fragmentów " +
+                                            "(z cache ${download.cachedParts}, pobrane ${download.downloadedParts})",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                                diagnostics.cache?.let { cache ->
+                                    Text(text = cache.summary(), style = MaterialTheme.typography.bodySmall)
+                                }
                                 var showDetails by remember(candidate) { mutableStateOf(false) }
                                 TextButton(onClick = { showDetails = !showDetails }) {
                                     Text(if (showDetails) "Ukryj szczegóły pobierania" else "Szczegóły pobierania")

@@ -19,6 +19,30 @@ import java.util.zip.GZIPOutputStream
 
 /** Responses are supplied by an interceptor; no sockets, servers, internet or sleeps. */
 class OverpassNetworkTest {
+    @Test
+    fun `optional ch endpoint sends key only to ch and retains public fallback`() {
+        val configured = OverpassNetwork.endpointsForTesting("test-key")
+        val requests = mutableListOf<okhttp3.Request>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.add(chain.request())
+            val first = requests.size == 1
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (first) 502 else 200).message("test")
+                .body((if (first) "Bad Gateway" else String(json)).toResponseBody()).build()
+        }.build()
+        val progress = mutableListOf<String>()
+        val data = OverpassNetwork(callFactory = client, endpoints = configured)
+            .fetch(bounds, onProgress = { progress.add(it) })
+        assertEquals("overpass.ch", configured.first().provider)
+        assertEquals("test-key", requests.first().header("X-API-Key"))
+        assertNull(requests.last().header("X-API-Key"))
+        assertFalse(requests.first().url.toString().contains("test-key"))
+        assertFalse(progress.joinToString().contains("test-key"))
+        assertFalse(data.diagnostics!!.describe().contains("test-key"))
+        assertEquals(OverpassNetwork.DEFAULT_ENDPOINTS, configured.drop(1))
+        assertEquals(OverpassNetwork.DEFAULT_ENDPOINTS, OverpassNetwork.endpointsForTesting(" "))
+    }
+
     private val bounds = RoadBounds(49.0, 19.0, 51.0, 21.0)
     private val json = """{"elements":[
       {"type":"way","id":10,"nodes":[1,2],"tags":{"highway":"tertiary"}},
@@ -168,12 +192,49 @@ class OverpassNetworkTest {
     }
 
     @Test
-    fun `default endpoint order prefers z and removes the old Kumi alias`() {
+    fun `default endpoints prefer independent providers before de`() {
         val urls = OverpassNetwork.DEFAULT_ENDPOINTS.map { it.url }
-        assertEquals("https://z.overpass-api.de/api/interpreter", urls.first())
-        assertEquals(3, urls.size)
+        assertEquals(listOf(
+            "https://ovp.dresel.systems/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter",
+            "https://overpass-api.de/api/interpreter"
+        ), urls)
         assertFalse(urls.any { "kumi" in it })
-        assertEquals(2, OverpassNetwork.DEFAULT_ENDPOINTS.map { it.provider }.distinct().size)
+        assertFalse(urls.any { "mail.ru" in it || "vk" in it })
+        assertEquals(3, OverpassNetwork.DEFAULT_ENDPOINTS.map { it.provider }.distinct().size)
+    }
+
+    @Test
+    fun `European failure and private coffee timeout fall back to de without Russian endpoints`() {
+        val requested = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requested.add(chain.request().url.host)
+            if (chain.request().url.host == "overpass.private.coffee") throw SocketTimeoutException("private.coffee timeout")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(if (chain.request().url.host == "ovp.dresel.systems") 502 else 200)
+                .message("test").body(json.toResponseBody()).build()
+        }.build()
+        val result = OverpassNetwork(client).fetch(bounds)
+        assertEquals(listOf("ovp.dresel.systems", "overpass.private.coffee", "overpass-api.de"), requested)
+        assertEquals(3, result.diagnostics!!.attempts.size)
+        assertEquals(OverpassFailure.HTTP, result.diagnostics!!.attempts[0].failure)
+        assertEquals(OverpassFailure.TIMEOUT, result.diagnostics!!.attempts[1].failure)
+        assertNull(result.diagnostics!!.attempts[2].failure)
+    }
+
+    @Test
+    fun `regional instance is skipped outside its supported area or across its boundary`() {
+        for (bounds in listOf(RoadBounds(35.0, 139.0, 36.0, 140.0), RoadBounds(54.0, 20.0, 55.1, 21.0))) {
+            val requested = mutableListOf<String>()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                requested.add(chain.request().url.host)
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").body(json.toResponseBody()).build()
+            }.build()
+            val result = OverpassNetwork(client).fetch(bounds)
+            assertEquals(listOf("overpass.private.coffee"), requested)
+            assertEquals(1, result.diagnostics!!.attempts.size)
+        }
     }
 
     @Test
@@ -217,6 +278,64 @@ class OverpassNetworkTest {
         assertEquals(prefix.size.toLong(), failed.receivedBytes)
         assertEquals(prefix.size.toLong(), failed.decodedBytes)
         assertEquals((prefix.size + json.size).toLong(), result.payloadSizeBytes)
+    }
+
+    @Test
+    fun `header latency and body reads are separate from processing time`() {
+        val (attempt, readMs) = measuredAttempt(failRead = false)
+        assertEquals(20L, attempt.headersMs)
+        assertEquals(readMs, attempt.bodyReadMs)
+        assertEquals(9L, attempt.processingMs)
+        assertEquals(attempt.elapsedMs, attempt.headersMs!! + attempt.bodyReadMs!! + attempt.processingMs!!)
+        assertTrue(attempt.describe().contains("Do nagłówków HTTP: 20 ms"))
+        assertTrue(attempt.describe().contains("przetwarzanie poza odczytem: 9 ms"))
+    }
+
+    @Test
+    fun `body read timeout includes the failing read in timing`() {
+        val (attempt, readMs) = measuredAttempt(failRead = true)
+        assertEquals(OverpassFailure.TIMEOUT, attempt.failure)
+        assertEquals(20L, attempt.headersMs)
+        assertEquals(readMs, attempt.bodyReadMs)
+        assertTrue(readMs > 0)
+        assertEquals(9L, attempt.processingMs)
+    }
+
+    private fun measuredAttempt(failRead: Boolean): Pair<OverpassAttempt, Long> {
+        var clockNs = 0L
+        var rawReadNs = 0L
+        var closed = false
+        val buffer = Buffer().write(json)
+        val source = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                clockNs += 5_000_000
+                rawReadNs += 5_000_000
+                if (failRead) throw SocketTimeoutException("simulated wait")
+                return buffer.read(sink, minOf(byteCount, 32))
+            }
+            override fun timeout() = Timeout.NONE
+            override fun close() {
+                if (!closed) clockNs += 9_000_000
+                closed = true
+            }
+        }.buffer()
+        val body = object : ResponseBody() {
+            override fun contentType() = null
+            override fun contentLength() = -1L
+            override fun source() = source
+        }
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            clockNs += 20_000_000
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body).build()
+        }.build()
+        val network = OverpassNetwork(client, endpoints.take(1),
+            nowMs = { clockNs / 1_000_000 }, readNowNs = { clockNs })
+        val diagnostics = if (failRead) {
+            assertThrows(OverpassFetchException::class.java) { network.fetch(bounds) }.diagnostics
+        } else requireNotNull(network.fetch(bounds).diagnostics)
+        assertTrue(closed)
+        return diagnostics.attempts.single() to (rawReadNs / 1_000_000)
     }
 
     private data class Reply(val code: Int, val body: ByteArray = ByteArray(0), val gzip: Boolean = false)

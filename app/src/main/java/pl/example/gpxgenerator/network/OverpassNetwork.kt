@@ -12,14 +12,26 @@ import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
-internal data class OverpassEndpoint(val url: String, val provider: String)
+internal data class OverpassEndpoint(
+    val url: String,
+    val provider: String,
+    /** Conservative supported area for a regional instance; null means global data. */
+    val coverage: RoadBounds? = null,
+    val apiKey: String? = null
+) {
+    fun supports(bounds: RoadBounds): Boolean = coverage?.let {
+        bounds.minLat >= it.minLat && bounds.minLon >= it.minLon &&
+            bounds.maxLat <= it.maxLat && bounds.maxLon <= it.maxLon
+    } ?: true
+}
 
 /** HTTP and parsing only. Call.Factory can be replaced with an in-memory client in JVM tests. */
 internal class OverpassNetwork(
     private val callFactory: Call.Factory = defaultClient(),
     private val endpoints: List<OverpassEndpoint> = DEFAULT_ENDPOINTS,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
-    private val budgetMs: Long = 120_000
+    private val budgetMs: Long = 120_000,
+    private val readNowNs: () -> Long = System::nanoTime
 ) {
     init {
         require(endpoints.isNotEmpty())
@@ -29,17 +41,24 @@ internal class OverpassNetwork(
     fun fetch(
         bounds: RoadBounds,
         onProgress: (String) -> Unit = {},
-        onAttempt: (OverpassAttempt) -> Unit = {}
+        onAttempt: (OverpassAttempt) -> Unit = {},
+        availableBudgetMs: Long = budgetMs,
+        preferredEndpoint: String? = null,
+        excludedProviders: Set<String> = emptySet()
     ): OverpassResponseData {
+        require(availableBudgetMs > 0)
+        val effectiveBudgetMs = minOf(budgetMs, availableBudgetMs)
         val attempts = mutableListOf<OverpassAttempt>()
-        val rateLimitedProviders = mutableSetOf<String>()
+        val rateLimitedProviders = excludedProviders.toMutableSet()
         val startedAt = nowMs()
         onProgress(bounds.describe())
 
-        for ((index, endpoint) in endpoints.withIndex()) {
+        val orderedEndpoints = endpoints.sortedBy { if (it.url == preferredEndpoint) 0 else 1 }
+        for ((index, endpoint) in orderedEndpoints.withIndex()) {
             if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Przerwano pobieranie Overpass")
+            if (!endpoint.supports(bounds)) continue
             if (endpoint.provider in rateLimitedProviders) continue
-            val remainingMs = budgetMs - (nowMs() - startedAt)
+            val remainingMs = effectiveBudgetMs - (nowMs() - startedAt)
             if (remainingMs <= 0) break
             val attemptStartedAt = nowMs()
             var status: Int? = null
@@ -48,6 +67,7 @@ internal class OverpassNetwork(
             var data: OverpassResponseData? = null
             var failure: OverpassFailure? = null
             var detail: String? = null
+            var headersMs: Long? = null
 
             onProgress("Próba ${index + 1}/${endpoints.size}: ${endpoint.url}")
             val request = Request.Builder().url(endpoint.url)
@@ -56,28 +76,30 @@ internal class OverpassNetwork(
                 .header("Accept", "application/json")
                 // Explicit encoding disables OkHttp's transparent decompression, so both sizes are measured.
                 .header("Accept-Encoding", "gzip")
+                .apply { endpoint.apiKey?.let { header("X-API-Key", it) } }
                 .build()
             val call = callFactory.newCall(request)
             call.timeout().timeout(minOf(60_000, remainingMs), TimeUnit.MILLISECONDS)
             try {
                 call.execute().use { response ->
+                    headersMs = nowMs() - attemptStartedAt
                     status = response.code
                     if (status == 429) rateLimitedProviders.add(endpoint.provider)
                     val body = response.body ?: throw OverpassDataException(
                         OverpassFailure.INVALID_RESPONSE, "Pusta treść odpowiedzi HTTP")
-                    val raw = CountingInputStream(body.byteStream())
+                    val raw = CountingInputStream(body.byteStream(), readNowNs)
                     received = raw
                     try {
                         val stream = when (response.header("Content-Encoding")?.lowercase()) {
                             null, "identity" -> raw
-                            "gzip" -> GZIPInputStream(raw)
+                            "gzip" -> GZIPInputStream(raw, STREAM_BUFFER_SIZE)
                             else -> throw OverpassDataException(OverpassFailure.INVALID_RESPONSE, "Nieobsługiwane Content-Encoding")
                         }
                         val json = CountingInputStream(stream)
                         decoded = json
                         if (response.isSuccessful) {
                             onProgress("HTTP ${response.code}: odczyt i walidacja danych z ${endpoint.url}")
-                            data = OverpassParser.parse(InputStreamReader(json, Charsets.UTF_8))
+                            data = OverpassParser.parse(InputStreamReader(json, Charsets.UTF_8).buffered(STREAM_BUFFER_SIZE))
                         } else {
                             failure = OverpassFailure.HTTP
                             // Error pages can be large; retain a bounded sample, not the full document.
@@ -109,9 +131,13 @@ internal class OverpassNetwork(
                 }
                 detail = e.message ?: e.javaClass.simpleName
             }
-            val attempt = OverpassAttempt(endpoint.url, nowMs() - attemptStartedAt, status,
+            val elapsedMs = nowMs() - attemptStartedAt
+            val bodyReadMs = received?.let { it.readNanos / 1_000_000 }
+            val processingMs = headersMs?.let { (elapsedMs - it - (bodyReadMs ?: 0)).coerceAtLeast(0) }
+            val attempt = OverpassAttempt(endpoint.url, elapsedMs, status,
                 received?.count ?: 0, decoded?.count ?: 0, data?.nodes?.size, data?.ways?.size,
-                failure, detail?.replace('\n', ' ')?.replace('\r', ' ')?.take(240))
+                failure, detail?.replace('\n', ' ')?.replace('\r', ' ')?.take(240),
+                headersMs, bodyReadMs, processingMs, bounds)
             attempts.add(attempt)
             onAttempt(attempt)
             onProgress(attempt.describe())
@@ -122,25 +148,47 @@ internal class OverpassNetwork(
             // A syntax error will not be fixed by sending the same query to another server.
             if (status == 400) break
         }
-        throw OverpassFetchException(OverpassDiagnostics(bounds, attempts.toList()), nowMs() - startedAt >= budgetMs)
+        throw OverpassFetchException(OverpassDiagnostics(bounds, attempts.toList()), nowMs() - startedAt >= effectiveBudgetMs)
     }
 
-    private class CountingInputStream(private val delegate: InputStream) : InputStream() {
+    fun providerFor(endpoint: String): String? = endpoints.firstOrNull { it.url == endpoint }?.provider
+
+    private class CountingInputStream(
+        private val delegate: InputStream,
+        private val nowNs: (() -> Long)? = null
+    ) : InputStream() {
         var count: Long = 0
             private set
-        override fun read(): Int = delegate.read().also { if (it >= 0) count++ }
+        var readNanos: Long = 0
+            private set
+        private inline fun <T> measureRead(block: () -> T): T {
+            val clock = nowNs ?: return block()
+            val startedAt = clock()
+            try { return block() }
+            finally { readNanos += clock() - startedAt }
+        }
+        override fun read(): Int = measureRead { delegate.read().also { if (it >= 0) count++ } }
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
-            delegate.read(buffer, offset, length).also { if (it > 0) count += it }
+            measureRead { delegate.read(buffer, offset, length).also { if (it > 0) count += it } }
         override fun close() = delegate.close()
     }
 
     companion object {
-        // z is preferred based on local manual tests. z and the general .de hostname share a provider.
+        private const val STREAM_BUFFER_SIZE = 64 * 1024
+        // Use the Europe instance only for a conservative Central Europe area fully within its extract.
+        // Remaining instances have global coverage; do not retry .de through another hostname.
         val DEFAULT_ENDPOINTS = listOf(
-            OverpassEndpoint("https://z.overpass-api.de/api/interpreter", "overpass-api.de"),
+            OverpassEndpoint("https://ovp.dresel.systems/api/interpreter", "dresel",
+                RoadBounds(45.0, 5.0, 55.0, 25.0)),
             OverpassEndpoint("https://overpass.private.coffee/api/interpreter", "private.coffee"),
             OverpassEndpoint("https://overpass-api.de/api/interpreter", "overpass-api.de")
         )
+
+        fun endpointsForTesting(overpassChKey: String): List<OverpassEndpoint> =
+            if (overpassChKey.isBlank()) DEFAULT_ENDPOINTS else listOf(
+                OverpassEndpoint("https://api.overpass.ch/v1/interpreter", "overpass.ch",
+                    apiKey = overpassChKey.trim())
+            ) + DEFAULT_ENDPOINTS
 
         private fun defaultClient() = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)

@@ -9,7 +9,9 @@ import kotlin.math.cos
 data class RoadRouteResult(
     val path: AStarResult,
     val startSnapDistanceKm: Double,
-    val endSnapDistanceKm: Double
+    val endSnapDistanceKm: Double,
+    val snapTimeMs: Long = 0,
+    val aStarTimeMs: Long = 0
 )
 
 /** Routing from coordinates on an already loaded graph; no Android or network calls. */
@@ -17,6 +19,7 @@ object RoadRoutePlanner {
     const val MAX_SNAP_DISTANCE_KM = 0.2
 
     fun findPath(graph: OsmRoadGraph, start: GeoPoint, end: GeoPoint): RoadRouteResult {
+        val snapStarted = System.nanoTime()
         val startSnap = snap(graph, start, "Start")
         val endSnap = snap(graph, end, "Meta")
         val extraNodes = mutableMapOf<Long, GeoPoint>()
@@ -65,13 +68,16 @@ object RoadRoutePlanner {
             }
         }
 
+        val searchStarted = System.nanoTime()
         val path = AStarRouter.findPath(graph, startId, endId, extraNodes, extraEdges)
             ?: throw IOException("Brak połączenia między dopasowanymi punktami po drogach bocznych. Przesuń pinezki na połączone drogi.")
+        val searchFinished = System.nanoTime()
         val points = path.pathPoints.filterIndexed { index, point ->
             index == 0 || point != path.pathPoints[index - 1]
         }
         return RoadRouteResult(
-            path.copy(pathPoints = points), startSnap.distanceKm, endSnap.distanceKm
+            path.copy(pathPoints = points), startSnap.distanceKm, endSnap.distanceKm,
+            (searchStarted - snapStarted) / 1_000_000, (searchFinished - searchStarted) / 1_000_000
         )
     }
 

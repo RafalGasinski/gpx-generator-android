@@ -7,10 +7,50 @@ import pl.example.gpxgenerator.model.GeoPoint
 import java.io.File
 import java.io.FileReader
 import java.io.FileWriter
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /** Disk format only; no Android services, tested with temporary local files. */
 internal object OverpassCacheCodec {
     private const val FORMAT_VERSION = 3
+
+    /** v3 writer places these small fields before nodes/ways; never decode a graph for a bbox miss. */
+    fun readBounds(file: File): RoadBounds? {
+        FileReader(file).use { input ->
+            JsonReader(input).use { reader ->
+                var version: Int? = null
+                var minLat: Double? = null
+                var minLon: Double? = null
+                var maxLat: Double? = null
+                var maxLon: Double? = null
+                fun bounds(): RoadBounds? {
+                    if (version != FORMAT_VERSION) return null
+                    val south = minLat ?: return null
+                    val west = minLon ?: return null
+                    val north = maxLat ?: return null
+                    val east = maxLon ?: return null
+                    if (!south.isFinite() || !west.isFinite() || !north.isFinite() || !east.isFinite() ||
+                        south >= north || west >= east) return null
+                    return RoadBounds(south, west, north, east)
+                }
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "version" -> { version = reader.nextInt(); if (version != FORMAT_VERSION) return null }
+                        "minLat" -> minLat = reader.nextDouble()
+                        "minLon" -> minLon = reader.nextDouble()
+                        "maxLat" -> maxLat = reader.nextDouble()
+                        "maxLon" -> maxLon = reader.nextDouble()
+                        "nodes", "ways" -> return bounds()
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+                return bounds()
+            }
+        }
+    }
 
     fun readCacheFile(file: File): CachedRoadData? {
         FileReader(file).use { fileReader ->
@@ -131,52 +171,64 @@ internal object OverpassCacheCodec {
         maxLat: Double,
         maxLon: Double
     ) {
-        FileWriter(file).use { fileWriter ->
-            JsonWriter(fileWriter).use { writer ->
-                writer.beginObject()
-                writer.name("version").value(FORMAT_VERSION)
-                writer.name("minLat").value(minLat)
-                writer.name("minLon").value(minLon)
-                writer.name("maxLat").value(maxLat)
-                writer.name("maxLon").value(maxLon)
-                writer.name("timestamp").value(System.currentTimeMillis())
-
-                writer.name("nodes")
-                writer.beginArray()
-                for ((id, pt) in data.nodes) {
+        val temporary = File.createTempFile(".overpass-", ".tmp", file.absoluteFile.parentFile)
+        try {
+            // Bounded buffer: do not encode and forward each tiny JSON token separately.
+            FileWriter(temporary).buffered(64 * 1024).use { fileWriter ->
+                JsonWriter(fileWriter).use { writer ->
                     writer.beginObject()
-                    writer.name("id").value(id)
-                    writer.name("lat").value(pt.latitude)
-                    writer.name("lon").value(pt.longitude)
-                    writer.endObject()
-                }
-                writer.endArray()
+                    writer.name("version").value(FORMAT_VERSION)
+                    writer.name("minLat").value(minLat)
+                    writer.name("minLon").value(minLon)
+                    writer.name("maxLat").value(maxLat)
+                    writer.name("maxLon").value(maxLon)
+                    writer.name("timestamp").value(System.currentTimeMillis())
 
-                writer.name("ways")
-                writer.beginArray()
-                for (way in data.ways) {
-                    writer.beginObject()
-                    writer.name("id").value(way.id)
-                    writer.name("hw").value(way.highwayType)
-                    if (way.surface != null) {
-                        writer.name("surf").value(way.surface)
-                    } else {
-                        writer.name("surf").nullValue()
-                    }
-                    writer.name("direction").value(way.direction.name)
-                    writer.name("motorcycleAccess").value(way.motorcycleAccess.name)
                     writer.name("nodes")
                     writer.beginArray()
-                    for (nId in way.nodeIds) {
-                        writer.value(nId)
+                    for ((id, pt) in data.nodes) {
+                        writer.beginObject()
+                        writer.name("id").value(id)
+                        writer.name("lat").value(pt.latitude)
+                        writer.name("lon").value(pt.longitude)
+                        writer.endObject()
                     }
                     writer.endArray()
+
+                    writer.name("ways")
+                    writer.beginArray()
+                    for (way in data.ways) {
+                        writer.beginObject()
+                        writer.name("id").value(way.id)
+                        writer.name("hw").value(way.highwayType)
+                        if (way.surface != null) {
+                            writer.name("surf").value(way.surface)
+                        } else {
+                            writer.name("surf").nullValue()
+                        }
+                        writer.name("direction").value(way.direction.name)
+                        writer.name("motorcycleAccess").value(way.motorcycleAccess.name)
+                        writer.name("nodes")
+                        writer.beginArray()
+                        for (nId in way.nodeIds) {
+                            writer.value(nId)
+                        }
+                        writer.endArray()
+                        writer.endObject()
+                    }
+                    writer.endArray()
+
                     writer.endObject()
                 }
-                writer.endArray()
-
-                writer.endObject()
             }
+            try {
+                Files.move(temporary.toPath(), file.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            temporary.delete()
         }
     }
 
