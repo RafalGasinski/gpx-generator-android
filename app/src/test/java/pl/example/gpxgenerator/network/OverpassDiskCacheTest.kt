@@ -230,7 +230,7 @@ class OverpassDiskCacheTest {
     fun `nonmatching file with bad graph body is skipped without parsing that body`() {
         val directory = temporaryFolder.newFolder()
         File(directory, "elsewhere.json").writeText("""
-            {"version":3,"minLat":40,"minLon":10,"maxLat":41,"maxLon":11,"nodes": NOT_JSON
+            {"version":4,"minLat":40,"minLon":10,"maxLat":41,"maxLon":11,"nodes": NOT_JSON
         """.trimIndent())
         val result = OverpassDiskCache(directory).lookup(bounds)
         assertNull(result.data)

@@ -19,7 +19,10 @@ data class OsmGraphEdge(
 
 class OsmRoadGraph(
     val nodes: Map<Long, GeoPoint>,
-    val adjacency: Map<Long, List<OsmGraphEdge>>
+    val adjacency: Map<Long, List<OsmGraphEdge>>,
+    val roundaboutEdges: Set<OsmGraphEdge> = emptySet(),
+    val hasRoundaboutMetadata: Boolean = true,
+    val unpavedEdges: Set<OsmGraphEdge> = emptySet()
 ) {
 
     fun findNearestNodeCandidates(target: GeoPoint, count: Int = 5): List<Long> {
@@ -56,11 +59,12 @@ class OsmRoadGraph(
         )
 
         fun build(responseData: OverpassResponseData, preferences: RoutePreferences): OsmRoadGraph =
-            buildGraph(responseData, preferences, consumeNodes = false)
+            buildGraph(responseData, preferences, consumeNodes = false, includeRoadbookMetadata = true)
 
         /** Only callers owning the downloaded/read dataset may release its source node map. */
-        internal fun buildOwned(responseData: OverpassResponseData, preferences: RoutePreferences): OsmRoadGraph =
-            buildGraph(responseData, preferences, consumeNodes = true)
+        internal fun buildOwned(responseData: OverpassResponseData, preferences: RoutePreferences,
+                                includeRoadbookMetadata: Boolean = false): OsmRoadGraph =
+            buildGraph(responseData, preferences, consumeNodes = true, includeRoadbookMetadata = includeRoadbookMetadata)
 
         private fun eligibleCost(way: pl.example.gpxgenerator.network.OsmWay, preferences: RoutePreferences): Double? =
             if (way.motorcycleAccess == MotorcycleAccess.ALLOWED)
@@ -106,7 +110,7 @@ class OsmRoadGraph(
         }
 
         private fun buildGraph(responseData: OverpassResponseData, preferences: RoutePreferences,
-                               consumeNodes: Boolean): OsmRoadGraph {
+                               consumeNodes: Boolean, includeRoadbookMetadata: Boolean): OsmRoadGraph {
             // Freeze BEFORE edges exist; owned sources can then release boxed IDs/map nodes.
             val nodes = CompactLongMap(responseData.nodes)
             if (consumeNodes && responseData.nodes is HashMap<*, *>) {
@@ -115,6 +119,10 @@ class OsmRoadGraph(
             }
             val storage = allocateEdgeLists(nodes,responseData,preferences)
             val lists = storage.lists
+            val roundabouts = if (includeRoadbookMetadata) java.util.Collections.newSetFromMap(
+                java.util.IdentityHashMap<OsmGraphEdge, Boolean>()) else null
+            val unpaved = if (includeRoadbookMetadata && preferences.allowGravel) java.util.Collections.newSetFromMap(
+                java.util.IdentityHashMap<OsmGraphEdge, Boolean>()) else null
             val avgLat = if (nodes.isNotEmpty()) nodes.values.first().latitude else 50.0
             val cosAvgLat = cos(Math.toRadians(avgLat))
             var segments = 0
@@ -128,15 +136,22 @@ class OsmRoadGraph(
                     val distance = fastFlatDistanceKm(pointA.latitude, pointA.longitude, pointB.latitude, pointB.longitude, cosAvgLat)
                     if (way.direction != WayDirection.REVERSE) {
                         @Suppress("UNCHECKED_CAST")
-                        (lists[nodes.slotOf(a)] as MutableList<OsmGraphEdge>).add(OsmGraphEdge(a,b,distance,costMult,way.highwayType))
+                        val edge = OsmGraphEdge(a,b,distance,costMult,way.highwayType)
+                        (lists[nodes.slotOf(a)] as MutableList<OsmGraphEdge>).add(edge)
+                        if (way.isRoundabout) roundabouts?.add(edge)
+                        if (way.surface in unpavedSurfaces) unpaved?.add(edge)
                     }
                     if (way.direction != WayDirection.FORWARD) {
                         @Suppress("UNCHECKED_CAST")
-                        (lists[nodes.slotOf(b)] as MutableList<OsmGraphEdge>).add(OsmGraphEdge(b,a,distance,costMult,way.highwayType))
+                        val edge = OsmGraphEdge(b,a,distance,costMult,way.highwayType)
+                        (lists[nodes.slotOf(b)] as MutableList<OsmGraphEdge>).add(edge)
+                        if (way.isRoundabout) roundabouts?.add(edge)
+                        if (way.surface in unpavedSurfaces) unpaved?.add(edge)
                     }
                 }
             }
-            return OsmRoadGraph(nodes, CompactAdjacency(nodes, storage.order, lists))
+            return OsmRoadGraph(nodes, CompactAdjacency(nodes, storage.order, lists),
+                roundabouts ?: emptySet(), responseData.hasRoundaboutMetadata, unpaved ?: emptySet())
         }
 
         private fun fastFlatDistanceKm(

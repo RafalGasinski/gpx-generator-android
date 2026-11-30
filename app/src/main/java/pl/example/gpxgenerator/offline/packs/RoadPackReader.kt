@@ -74,7 +74,7 @@ object RoadPackReader {
                 for (tile in meta.tiles) {
                     if (tile.x to tile.y !in selectedKeys) continue
                     RouteMemoryBudget.check("fragment paczki", tile.nodes * 128L + tile.ways * 128L + tile.bytes)
-                    val data = tileStream(zip, tile) { readTile(it, tile) }
+                    val data = tileStream(zip, tile) { readTile(it, tile, meta.version) }
                     for ((wayIndex, way) in data.ways.withIndex()) {
                         if (wayIndex and 255 == 0) RouteMemoryBudget.check("łączenie fragmentów paczki", 256 * 1024L)
                         if (!wayIntersects(way, data.nodes, bounds)) continue
@@ -102,7 +102,8 @@ object RoadPackReader {
             }
         }
         requireData(ways.isNotEmpty(), "Brak dróg bocznych w tym obszarze paczki OSM.")
-        RoadPackData(OverpassResponseData(nodes, ways.values.toList()), RoadPackReadStats(loadedFiles, tiles,
+        RoadPackData(OverpassResponseData(nodes, ways.values.toList(),
+            hasRoundaboutMetadata = manifests.filter { overlaps(bounds, it.second.bounds) }.all { it.second.version >= 2 }), RoadPackReadStats(loadedFiles, tiles,
             compressed, decoded, (System.nanoTime() - start) / 1_000_000, nodes.size, ways.size, sources.toList()))
     }
 
@@ -111,7 +112,7 @@ object RoadPackReader {
         requireData(entry.size in 1..(4 * 1024 * 1024), "Zbyt duży lub nieprawidłowy manifest paczki")
         val bytes = zip.getInputStream(entry).use { readLimited(it, entry.size.toInt()) }
         val meta = Gson().fromJson(bytes.toString(Charsets.UTF_8), RoadPackManifest::class.java)
-        requireData(meta.format == "gpx-generator-road-pack" && meta.version == 1 && meta.tileSizeE7 == 2_500_000,
+        requireData(meta.format == "gpx-generator-road-pack" && meta.version in 1..2 && meta.tileSizeE7 == 2_500_000,
             "Nieobsługiwana wersja paczki OSM")
         validBounds(meta.bounds)
         requireData(meta.name.isNotBlank() && meta.name.length <= 200 && meta.createdAt.isNotBlank() &&
@@ -136,9 +137,9 @@ object RoadPackReader {
         return meta
     }
 
-    private fun readTile(input: DataInputStream, tile: RoadPackTile): OverpassResponseData {
+    private fun readTile(input: DataInputStream, tile: RoadPackTile, version: Int): OverpassResponseData {
         val magic = ByteArray(8).also { input.readFully(it) }
-        requireData(magic.contentEquals("GPXRD001".toByteArray(Charsets.US_ASCII)), "Nieprawidłowy nagłówek fragmentu OSM")
+        requireData(magic.contentEquals((if (version == 2) "GPXRD002" else "GPXRD001").toByteArray(Charsets.US_ASCII)), "Nieprawidłowy nagłówek fragmentu OSM")
         val nodeCount = input.readInt(); val wayCount = input.readInt()
         requireData(nodeCount == tile.nodes && wayCount == tile.ways, "Nieprawidłowe liczniki fragmentu OSM")
         val nodes = HashMap<Long, GeoPoint>()
@@ -157,6 +158,9 @@ object RoadPackReader {
             val highway = highways.getOrNull(input.readUnsignedByte()) ?: throw IOException("Nieznana kategoria drogi OSM")
             val direction = WayDirection.entries.getOrNull(input.readUnsignedByte()) ?: throw IOException("Nieznany kierunek drogi OSM")
             val access = MotorcycleAccess.entries.getOrNull(input.readUnsignedByte()) ?: throw IOException("Nieznany dostęp do drogi OSM")
+            val roundabout = if (version == 2) input.readUnsignedByte().also {
+                requireData(it in 0..1, "Nieznane oznaczenie ronda OSM")
+            } == 1 else false
             val length = input.readUnsignedShort()
             val surface = if (length == 65535) null else {
                 requireData(length <= 1024, "Zbyt długa nawierzchnia drogi OSM")
@@ -172,7 +176,7 @@ object RoadPackReader {
                 requireData(nodes.containsKey(node), "Droga OSM odwołuje się do brakującego węzła")
                 refs[index] = node
             }
-            ways.add(OsmWay(id, PackedNodeIds(refs), highway, surface, direction, access))
+            ways.add(OsmWay(id, PackedNodeIds(refs), highway, surface, direction, access, roundabout))
         }
         requireData(input.read() == -1, "Nadmiarowe dane fragmentu OSM")
         return OverpassResponseData(nodes, ways)

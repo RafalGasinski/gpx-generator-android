@@ -6,6 +6,7 @@
         <package android:name="net.osmand" />
         <package android:name="net.osmand.plus" />
         <package android:name="net.osmand.dev" />
+        <package android:name="com.thorkracing.dmd2launcher" />
         <package android:name="cz.seznam.mapy" />
         <package android:name="de.kurviger.k3" />
         <package android:name="de.kurviger.app" />

@@ -20,7 +20,7 @@ HIGHWAYS = ("secondary", "secondary_link", "tertiary", "tertiary_link",
             "unclassified", "residential", "track", "living_street")
 SCALE = 10_000_000
 TILE_E7 = 2_500_000  # 0.25 degrees, globally aligned
-MAGIC = b"GPXRD001"
+MAGIC = b"GPXRD002"
 
 
 def direction(tags):
@@ -79,8 +79,8 @@ class PackBuilder:
         if surface_bytes is not None and len(surface_bytes) > 1024:
             raise ValueError("Surface value too long")
         # Staging payload includes coordinates with each reference; final tiles deduplicate nodes.
-        record = struct.pack(">qBBBH", way_id, HIGHWAYS.index(highway), route_direction,
-                             access(tags), 65535 if surface_bytes is None else len(surface_bytes))
+        record = struct.pack(">qBBBBH", way_id, HIGHWAYS.index(highway), route_direction,
+                             access(tags), int(tags.get("junction") == "roundabout"), 65535 if surface_bytes is None else len(surface_bytes))
         record += surface_bytes or b""
         record += struct.pack(">I", len(points))
         record += b"".join(struct.pack(">qii", *point) for point in points)
@@ -102,7 +102,7 @@ class PackBuilder:
         roads = []
         for (record,) in self.db.execute("SELECT w.data FROM tiles t JOIN ways w ON w.id=t.way_id WHERE t.x=? AND t.y=? ORDER BY w.id", (x, y)):
             stream = io.BytesIO(record)
-            way_id, highway, route_direction, route_access, length = struct.unpack(">qBBBH", stream.read(13))
+            way_id, highway, route_direction, route_access, roundabout, length = struct.unpack(">qBBBBH", stream.read(14))
             surface = None if length == 65535 else stream.read(length)
             (count,) = struct.unpack(">I", stream.read(4))
             refs = []
@@ -112,7 +112,7 @@ class PackBuilder:
                 if old != (lat, lon):
                     raise ValueError("Conflicting node %s" % node_id)
                 refs.append(node_id)
-            roads.append((way_id, highway, route_direction, route_access, surface, refs))
+            roads.append((way_id, highway, route_direction, route_access, roundabout, surface, refs))
         if len(nodes) > 250000 or len(roads) > 50000:
             raise ValueError("Tile exceeds phone memory guard; use a future smaller-grid format")
         out = io.BytesIO()
@@ -120,8 +120,8 @@ class PackBuilder:
         out.write(struct.pack(">II", len(nodes), len(roads)))
         for node_id, (lat, lon) in sorted(nodes.items()):
             out.write(struct.pack(">qii", node_id, lat, lon))
-        for way_id, highway, route_direction, route_access, surface, refs in roads:
-            out.write(struct.pack(">qBBBH", way_id, highway, route_direction, route_access,
+        for way_id, highway, route_direction, route_access, roundabout, surface, refs in roads:
+            out.write(struct.pack(">qBBBBH", way_id, highway, route_direction, route_access, roundabout,
                                   65535 if surface is None else len(surface)))
             out.write(surface or b"")
             out.write(struct.pack(">I", len(refs)))
@@ -148,7 +148,7 @@ class PackBuilder:
                     tiles.append(dict(x=x, y=y, path=path, bytes=len(payload), nodes=nodes, ways=ways,
                                       sha256=hashlib.sha256(payload).hexdigest()))
                 s, w, n, e = self.bounds
-                manifest = dict(format="gpx-generator-road-pack", version=1, name=name,
+                manifest = dict(format="gpx-generator-road-pack", version=2, name=name,
                                 bounds=dict(minLat=s, minLon=w, maxLat=n, maxLon=e), tileSizeE7=TILE_E7,
                                 createdAt=datetime.now(timezone.utc).isoformat(), sources=sources, tiles=tiles,
                                 license="ODbL-1.0", attribution="© OpenStreetMap contributors",

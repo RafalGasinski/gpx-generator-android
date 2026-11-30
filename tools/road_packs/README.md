@@ -128,3 +128,42 @@ ani Android PSS. Sampler w czasie routingu pokazuje zajętą stertę łącznie z
 obiektami oczekującymi na GC. Nie jest to dokładny profil poszczególnych
 kolekcji roboczych podczas A*. Oryginalny GPX, jeśli istnieje w artefaktach,
 służy do porównania wszystkich punktów; raport zapisuje, czy go sprawdzono.
+
+
+## Format v2 i ronda
+
+Generator tworzy teraz manifest version=2 i nagłówek fragmentu `GPXRD002`.
+Po uint8 dostępu motocykla, przed długością nawierzchni, dochodzi uint8
+`isRoundabout`: 0 albo 1, na podstawie `junction=roundabout`. Reszta pól,
+kolejność i identyfikatory pozostają zgodne z v1. Czytnik przyjmuje v1 i v2,
+sprawdza zgodność nagłówka z manifestem oraz odrzuca nieznane wartości flagi.
+Paczki v1 nadal działają dla GPX, lecz nie mają metadanych rond; roadbook pokazuje
+ostrzeżenie o aktualizacji. Zalecana aktualizacja to regeneracja z PBF tym samym
+build_pack.py i ponowny import w aplikacji. Nie należy zmieniać samej wersji
+manifestu starego ZIP-a.
+
+Indeks krawędzi rond powstaje w grafie wyłącznie na potrzeby roadbooka; nie
+powiększono każdego obiektu krawędzi. Numerowanie zjazdów uwzględnia wychodzące
+połączenia grafu, pomija same wloty jednokierunkowe i nie liczy drogi wjazdowej
+na początku. Po pełnym objechaniu ronda droga wjazdowa może być ostatnim zjazdem.
+Brakujące w danych lub wykluczone drogi mogą zmienić numerację względem znaków.
+Nie dodano oznaczeń mini_roundabout na węzłach ani analizy relacji skrętów.
+
+### Migracja istniejącej paczki testowej
+
+Przy braku PBF narzędzie upgrade_roundabouts.py może dodać flagi do v1 na
+podstawie kompletnego indeksu OSM way IDs z Overpass dla CAŁEGO bbox paczki.
+Nie pobiera danych; wymaga lokalnego JSON-a i faktycznego URL zapytania.
+Zapytanie: `[out:json];way["junction"="roundabout"](south,west,north,east);out ids;`.
+Plik z remark/błędem jest odrzucany. Skrypt zachowuje geometrię, dostęp,
+kierunki i kolejność. Źródło, timestamp OSM i SHA-256 JSON-a trafiają do sources
+manifestu. Migracja nie jest pełną aktualizacją danych dróg.
+
+Paczka paczki-testowe/beskidy-test.gpxroads została tak uzupełniona:
+646 istniejących dróg otrzymało oznaczenie ronda. Geometria PBF pozostaje
+z 2026-11-19T21:22:20Z, oznaczenia rond pochodzą z dresel z bazy
+2026-11-29T21:21:19Z. Rozmiar 8 381 874 B (poprzednio 8 375 888 B).
+Oryginał v1 pozostał w .artifacts/road-packs/beskidy-test.gpxroads.
+W aplikacji ponownie zaimportować widoczny plik pod tą samą nazwą, aby zastąpić
+prywatną kopię. Stare kopie pod innymi nazwami usunąć z listy paczek — nie mieszać
+ich z v2 na tym samym obszarze.

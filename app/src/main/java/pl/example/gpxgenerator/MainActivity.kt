@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.memory.RoutingMemoryException
 import pl.example.gpxgenerator.generator.LoopRoutePlanner
+import pl.example.gpxgenerator.ui.RoadbookPreview
 import pl.example.gpxgenerator.ui.LoopRouteEditor
 import pl.example.gpxgenerator.generator.RouteCandidateGenerator
 import pl.example.gpxgenerator.gpx.GpxExporter
@@ -537,6 +538,24 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(
+                        checked = model.generateRoadbook.value,
+                        onCheckedChange = {
+                            model.generateRoadbook.value = it
+                            resetCandidateState()
+                        },
+                        enabled = !isLoading
+                    )
+                    Column {
+                        Text("Generuj również roadbook", style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold)
+                        Text("Siatka instrukcji ze schematami skrzyżowań (MVP). Wymaga dodatkowego przetwarzania.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -612,6 +631,7 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                 Button(
                     onClick = {
                         scope.launch {
+                            val includeRoadbook = model.generateRoadbook.value
                             isLoading = true
                             isError = false
                             statusMessage = null
@@ -655,7 +675,7 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                                 val candidate = withContext(Dispatchers.IO) {
                                     RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
                                         offlinePacks = if (model.useOfflineRoads.value) model.offlinePacks.value.map { it.file } else null,
-                                        viaPoints = vias, loopPlan = loopPlan
+                                        viaPoints = vias, loopPlan = loopPlan, generateRoadbook = includeRoadbook
                                     ) { progressMsg ->
                                         scope.launch(Dispatchers.Main) {
                                             liveProgressText = progressMsg
@@ -758,6 +778,7 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
 
         // Podsumowanie wygenerowanej trasy i Diagnostyka Zasobów
         currentCandidate?.let { candidate ->
+            candidate.roadbook?.let { book -> RoadbookPreview(book, candidate.roadbookTimeMs) }
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)

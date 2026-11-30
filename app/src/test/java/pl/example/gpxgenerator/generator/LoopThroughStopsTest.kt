@@ -21,7 +21,7 @@ class LoopThroughStopsTest {
         val graph = graph()
         val route = ViaRoutePlanner.findPath(graph,start,start,listOf(spurA,spurB))
         assertEquals(listOf(a,b),LoopThroughStops.relocate(route))
-        val corrected = ViaRoutePlanner.findConstrained(graph,start,LoopThroughStops.relocate(route)!!,{true},{})
+        val corrected = ViaRoutePlanner.findConstrained(graph,start,LoopThroughStops.relocate(route)!!,{true},onProgress = {})
         assertEquals(listOf(start,a,b,start),corrected.path.pathPoints)
         assertEquals(corrected.viaPoints,LoopThroughStops.relocate(corrected))
         assertTrue(corrected.path.totalDistanceKm < route.path.totalDistanceKm)

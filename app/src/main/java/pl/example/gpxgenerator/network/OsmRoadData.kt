@@ -43,7 +43,8 @@ data class OsmWay(
     val highwayType: String,
     val surface: String?,
     val direction: WayDirection,
-    val motorcycleAccess: MotorcycleAccess = MotorcycleAccess.ALLOWED
+    val motorcycleAccess: MotorcycleAccess = MotorcycleAccess.ALLOWED,
+    val isRoundabout: Boolean = false
 )
 
 data class OverpassResponseData(
@@ -51,5 +52,6 @@ data class OverpassResponseData(
     val ways: List<OsmWay>,
     val fromCache: Boolean = false,
     val payloadSizeBytes: Long = 0L,
-    val diagnostics: OverpassDiagnostics? = null
+    val diagnostics: OverpassDiagnostics? = null,
+    val hasRoundaboutMetadata: Boolean = true
 )

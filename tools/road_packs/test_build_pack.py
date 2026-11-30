@@ -38,7 +38,7 @@ class BuildPackTest(unittest.TestCase):
             self.assertEqual(2, len(meta["tiles"]))
             with zipfile.ZipFile(target) as archive:
                 left = archive.read("tiles/800_560.bin")
-                self.assertEqual(b"GPXRD001", left[:8])
+                self.assertEqual(b"GPXRD002", left[:8])
                 self.assertEqual((4, 3), struct.unpack(">II", left[8:16]))
                 # Node beyond the tile is retained: no clipping and no false boundary connector.
                 ids = [struct.unpack(">qii", left[16 + i * 16:32 + i * 16])[0] for i in range(4)]

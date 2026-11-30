@@ -23,6 +23,8 @@ class GeneratorViewModelTest {
             val oldScreen = ViewModelProvider(store, factory)[GeneratorViewModel::class.java]
             oldScreen.startPoint.value = GeoPoint(49.1, 20.2)
             oldScreen.startQuery.value = "Wybrany start"
+            assertFalse(oldScreen.generateRoadbook.value)
+            oldScreen.generateRoadbook.value = true
             oldScreen.loopMode.value = true
             oldScreen.loopDistance.value = "75"
             oldScreen.loopBearing.value = 225.0
@@ -42,6 +44,7 @@ class GeneratorViewModelTest {
             assertTrue(newScreen.isLoading.value)
             assertEquals(GeoPoint(49.1, 20.2), newScreen.startPoint.value)
             assertEquals("Wybrany start", newScreen.startQuery.value)
+            assertTrue(newScreen.generateRoadbook.value)
             assertTrue(newScreen.loopMode.value)
             assertEquals("75", newScreen.loopDistance.value)
             assertEquals(225.0, newScreen.loopBearing.value, 0.0)

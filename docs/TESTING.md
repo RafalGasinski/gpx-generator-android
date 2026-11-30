@@ -910,3 +910,222 @@ wcześniej maksimum 244 MB obserwowany spadek wynosi 51–61 MB. Baza procesu
 wcześniej wynosiła 32 MB, teraz 6 MB; to nie kontrolowany benchmark i nie
 dowodzi, że cała różnica wynika z optymalizacji. Brak rozbicia faz czasowych
 i potwierdzenia trybu cache/szutru oraz identyczności pinezek.
+
+
+## Przekazywanie GPX do DMD² i Locus
+
+Dodano wykrywanie DMD² (`com.thorkracing.dmd2launcher`) i widoczność pakietu
+w manifeście. Locus Map (`menion.android.locus`) był już obsługiwany.
+Otwieranie GPX używa ACTION_VIEW, a przy ActivityNotFoundException próbuje
+ACTION_SEND z EXTRA_STREAM. Obie metody przekazują content URI przez ClipData
+i tymczasowe uprawnienie odczytu. Przekazywany jest istniejący eksport GPX;
+routing i generowanie roadbooka pozostają bez zmian.
+
+Weryfikacja: testDebugUnitTest i assembleDebug offline z max-workers=2 zakończone
+powodzeniem. APK: paczki-testowe/app-debug.apk. Integracja wymaga jeszcze testu
+na telefonie z zainstalowanymi DMD² i Locus: wygenerować trasę z via, nacisnąć
+przycisk danej aplikacji, zatwierdzić import i porównać przebieg oraz punkty.
+Sprawdzić także pętlę. Brak testu odbioru pliku przez zewnętrzne aplikacje
+w JVM; przejście testów jednostkowych nie potwierdza importu po ich stronie.
+
+Źródła: https://docs.dmdnavigation.com/dmdnext/open-with/ oraz
+https://docs.locusmap.app/doku.php/manual:user_guide:tracks:import
+
+
+## Roadbook MVP — etap 1: opcjonalna historia krawędzi
+
+captureTraversals=false pozostaje domyślny, także w RouteCandidateGenerator.
+W tym trybie traversals=null, bez mapy poprzedzających krawędzi i listy przejazdów.
+Włączenie flagi nie zmienia decyzji routera. Mapa robocza istnieje tylko podczas
+A*, wynik zachowuje jedynie wybrane krawędzie i punkty (bez referencji do grafu).
+Częściowe odcinki mają sourceEdge wskazujące oryginalną skierowaną krawędź.
+Identyfikacja dotyczy aktualnego grafu, bez trwałego OSM way ID i bez zmiany paczek.
+locatedTraversals() leniwie podaje indeksy punktów i narastający kilometraż.
+Dystans wyniku pozostaje liczony dotychczasową metodą; kilometraż instrukcji jest
+sumowany do przodu i może mieć różnice zaokrągleń zmiennoprzecinkowych.
+
+RouteTraversalTest sprawdza: częściowy przejazd w obie strony, powtarzane via,
+identyczne współrzędne/dystans w obu trybach, konkretne równoległe krawędzie
+przy równych kosztach, pętlę jednokierunkową, zerowy odcinek oraz indeksy GPX.
+Testy są offline. checkLocalRoadRouting porównał oba tryby na trasie domyślnej:
+4428 identycznych punktów, 4427 przejazdów, dystans dokładnie
+100.58715812394955 km i zgodność z referencyjnym GPX. Wszystkie istniejące
+przypadki miast/via i cztery południowe pętle również przeszły.
+
+Wspólny proces kontrolny JVM z limitem 256 MiB (odczyt paczki, graf, dwa routingi,
+XML referencji) miał próbkowane maksimum 220.19 MiB. To nie pomiar narzutu
+samego trybu roadbook i nie wynik Androida. Porównanie RAM obu trybów na telefonie
+pozostaje do wykonania po dodaniu wyboru trybu w UI. Sam generator instrukcji,
+analiza odnóg i UI roadbooka nie są jeszcze zaimplementowane.
+
+
+## Roadbook MVP — etap 2: instrukcje i wektorowy opis skrzyżowania
+
+Dodano roadbook/Roadbook.kt i RoadbookGenerator.kt, bez Androida i sieci.
+Model instrukcji zawiera numer, indeks GPX, pozycję, kilometraż od startu i od
+poprzedniej instrukcji, manewr, kąt skrętu, wektorowe odnogi i numery via.
+Kąty odnóg są względem kierunku przyjazdu: wjazd 180°, jazda prosto 0°.
+Wjazd i wyjazd mogą dotyczyć jednej odnogi przy zawracaniu. Zawrócenie wymaga
+odwrócenia oryginalnej krawędzi, a nie tylko dużego kąta zakrętu. Generowanie
+nie zmienia grafu ani geometrii GPX. Zapisuje start/metę i skrzyżowania, także
+jazdę prosto; zakręty drogi bez odgałęzień pomija. Via na zwykłym odcinku daje
+notatkę VIA, a na skrzyżowaniu adnotację do istniejącej instrukcji.
+
+Jednokrotny skan adjacency zbiera odnogi wychodzące i przychodzące, także drogi
+jednokierunkowe, tylko dla węzłów odwiedzanych przez trasę. Nie tworzy pełnego
+odwróconego grafu. Wynik Roadbook nie zachowuje grafu ani historii krawędzi.
+RouteCandidateGenerator.generateRoadbook domyślnie false; true automatycznie
+włącza historię na czas generowania, a wynik zachowuje ją tylko na osobne
+captureTraversals=true. Czas notatek jest osobno w roadbookTimeMs; zwykły GPX
+nie uruchamia analizy. Przełącznik i podgląd okienek będą następnym etapem.
+
+Ograniczenia jawnie zapisane w Roadbook.warnings: brak odnóg odrzuconych przez
+politykę routingu, brak interpretacji rond i scalania złożonych skrzyżowań.
+Schematy bazują na najbliższych segmentach, bez nazw ulic/oznakowania i bez
+wygładzania geometrii odnóg. Wynik MVP wymaga wizualnej oceny po dodaniu UI.
+
+Weryfikacja: 217 testów JVM, assembleDebug i checkLocalRoadRouting offline,
+max-workers=2, zakończone powodzeniem. Nowe testy: skrzyżowanie czteroramienne,
+orientacja lewo/prawo względem wjazdu, odnoga jednokierunkowa przychodząca,
+zakręt bez skrzyżowania, via na odcinku, zawracanie na częściowym odcinku,
+powtórzone via i powrót przez to samo skrzyżowanie, brak historii, trasa zerowa.
+Test lokalny: Beskidy, 100.58715812394955 km, 4428 punktów identycznych z GPX
+referencyjnym; 429 instrukcji w 248 ms na JVM komputera. Sprawdzono monotoniczny
+kilometraż i indeksy instrukcji. Wspólne maksimum pipeline 240.11 MiB przy
+limicie 256 MiB obejmuje dwa routingi, notatki i XML, nie jest pomiarem narzutu
+roadbooka ani wynikiem Androida. Cztery pętle i przypadki miast/via nadal przechodzą.
+APK zaktualizowane w paczki-testowe/app-debug.apk; UI na tym etapie bez zmian.
+
+
+## Roadbook MVP — etap 3: przełącznik i podgląd okienek
+
+W preferencjach przed generowaniem zaznaczyć „Generuj również roadbook”.
+Po zakończeniu nad podsumowaniem trasy pojawia się karta z liczbą instrukcji,
+dystansem i czasem samej analizy. „Otwórz roadbook” otwiera pełnoekranową siatkę
+czytaną od lewej do prawej. Adaptacyjna liczba kolumn, LazyVerticalGrid i Canvas
+bez bitmap ograniczają koszt przeglądania. Dotknięcie instrukcji powiększa ją;
+przyciski Poprzednia/Następna są blokowane na końcach. Szczegóły są przewijane,
+żeby zachować dostęp do kontrolek przy poziomym ekranie i dużej czcionce.
+Kolory pochodzą z MaterialTheme. Ostrzeżenia modelu Roadbook są widoczne nad
+siatką. Nie dodano PDF ani automatycznego przełączania według GPS.
+
+Przełącznik jest domyślnie false, blokowany w czasie zadania. Zmiana czyści
+poprzedni wynik, aby wymagać ponownego generowania. Snapshot wyboru przed
+asynchronicznym rozstrzyganiem punktów. Domyślny eksport GPX pozostaje bez analizy.
+ViewModel trzyma wybór, rememberSaveable trzyma stan podglądu/powiększenia.
+Rozszerzono istniejący test zachowania formularza przez odtworzenie właściciela
+Activity o domyślne wyłączenie i zachowanie wyboru roadbooka.
+
+Do testu na telefonie (agent nie uruchamiał emulatora ani interfejsu Android):
+1. Bez zaznaczenia wygenerować trasę: brak karty roadbooka, eksport GPX działa.
+2. Zaznaczyć opcję i wygenerować tę samą trasę/pętlę: otworzyć siatkę, porównać
+   schematy z mapą, sprawdzić kilometraż, oznaczenia via i powroty przez skrzyżowania.
+3. Powiększyć pierwszą i ostatnią instrukcję, sprawdzić nawigację między okienkami,
+   zamknięcie szczegółów i siatki, przewijanie setek instrukcji.
+4. Obrócić podczas generowania oraz w siatce/powiększeniu, sprawdzić ciemny motyw,
+   ekran poziomy i większą czcionkę.
+5. Porównać maksimum RAM i czasy tej samej trasy z opcją i bez niej. Wyniki JVM
+   poprzedniego etapu nie zastępują pomiaru Androida.
+
+Weryfikacja etapu 3: 217 testów JVM bez błędów, assembleDebug offline z
+max-workers=2 zakończone powodzeniem. APK: paczki-testowe/app-debug.apk.
+
+
+## Roadbook — ronda
+
+Obsługa OSM junction=roundabout zachowana w parserze, cache v4 i paczkach v2
+(GPXRD002 + uint8 0/1 po dostępie). Czytnik weryfikuje wersję i flagę, przyjmuje
+również v1, lecz brak metadanych sygnalizuje ostrzeżeniem roadbooka. Stary cache
+v3 nie jest używany. Nie zmieniono kosztów, kierunków, heurystyki ani kolejności
+krawędzi; dodatkowy identity-set krawędzi rond tylko w trybie roadbooka.
+
+Cały ciąg krawędzi ronda, niezależnie od podziału na ways/via, jest jedną instrukcją
+ROUNDABOUT przy wjeździe. Zjazdy liczone po kolejno mijanych węzłach z dopuszczonym
+wyjazdem (nie sam wlot jednokierunkowy). Wjazd pomijany na początku, uwzględniany
+po pełnym objechaniu. Via wewnątrz dołączane do tej instrukcji. Wjazd na początku
+lub koniec trasy na rondzie daje opis bez numeracji. UI rysuje pierścień,
+wlot/wyjazd i numer zjazdu. Ograniczenie: graf nie zawiera wszystkich fizycznych
+odnóg, więc numeracja może różnić się od oznakowania; komunikat jest w podglądzie.
+Mini_roundabout na węzłach i złożone skrzyżowania nadal poza zakresem.
+
+Weryfikacja: 224 testy JVM, 7 Python, assembleDebug i checkLocalRoadRouting
+przeszły. RoundaboutTest obejmuje drugi/pierwszy zjazd, jednokierunkowy wlot,
+podzielone ways, via na pierścieniu, start/metę w środku i pełne objechanie
+z powrotem do wjazdu. Testy parsera/cache zachowują flagę; fixture v1/v2
+potwierdza zgodność geometrii i metadanych. Migracja porównuje bajty oryginału
+po usunięciu wyłącznie nowej flagi i kontroluje atomowość po błędzie odpowiedzi.
+Test lokalny na Beskidach v2: 5 rond, 418 instrukcji / 266 ms JVM, niezmienione
+4428 punktów GPX i dokładnie 100.58715812394955 km. Pętle i via nadal przechodzą.
+
+Do testu telefonu: zainstalować paczki-testowe/app-debug.apk, ponownie zaimportować
+paczki-testowe/beskidy-test.gpxroads (v2, ta sama nazwa), wygenerować roadbook.
+Sprawdzić 5 instrukcji ronda i numery/rysunki na mapie. Stara prywatna kopia
+paczki nie aktualizuje się po podmianie pliku na komputerze. Geometria paczki
+pozostaje z 19 listopada, oznaczenia rond z dresel z 29 listopada (źródła w ZIP).
+Nie wykonano wizualnego testu UI na Androidzie.
+
+
+## Roadbook — filtr istotnych skrzyżowań
+
+JunctionSignificance klasyfikuje kandydatów do odrzucenia, jako potwierdzenie lub
+rzeczywistą decyzję. Zachowuje skręty >=35°, rozwidlenia z konkurencyjną drogą
+podobnej/wyższej kategorii i kierunkiem kontynuacji do60° (odchylenie od prosto
+nie większe niż wybrane+30°), przecięcia/dołączenia większej drogi. Węzły stopnia2
+jak poprzednio nie tworzą instrukcji bez via/zawrócenia. Pomija jazdę prosto obok
+zwykłego T, bocznych ulic i dróg track. Potwierdzenia większych skrzyżowań na
+wprost (co najmniej4odnogi, route secondary/tertiary lub wyższy, inna podobna
+kategoria) pojawiają się nie częściej niż co250m od ostatniej instrukcji, poza
+pierwszym potwierdzeniem po starcie. Ronda, via i zawracanie omijają filtr.
+Bliskość sama nie usuwa skrętów/rozwidleń. Filtr nie zmienia GPX, routingu ani
+paczek, nie tworzy sztucznych połączonych schematów. Numery i dystanse częściowe
+wynikają z zachowanej listy, nie z pierwotnej liczby kandydatów.
+
+231 testów JVM, assembleDebug i checkLocalRoadRouting offline przeszły.
+Nowe testy: małe odnogi co30m, zwykłe T tej samej kategorii, dwa realne skręty
+30m od siebie, łagodne symetryczne rozwidlenie, gęste większe skrzyżowania na
+wprost i dalsze potwierdzenie, bliskie przecięcia większej drogi, zachowanie via,
+ciągła numeracja i poprawne odległości częściowe. Istniejący test powtórnego
+przejazdu przez skrzyżowanie po U-turn zaktualizowany: zbędne potwierdzenie
+prosto40m po U-turn jest pomijane, sam U-turn/via zachowane.
+
+Beskidy: 418 -> 63 instrukcje przy 5 zachowanych rondach. Dystans dokładnie
+100.58715812394955 km i 4428 punktów GPX identycznych z referencją. Czas
+roadbooka310ms na JVM komputera (pojedynczy przebieg, nie benchmark). Maksimum
+wspólnego pipeline248.45MiB/256MiB, zawiera dwa routingi i XML, nie sam roadbook.
+Na telefonie ocenić, czy zachowane są wszystkie istotne wybory i czy kategorie
+OSM nie ukryły potrzebnego potwierdzenia. To heurystyka geometrii/kategorii,
+bez znajomości pierwszeństwa, nazw i identyfikatora ciągłości drogi.
+APK w paczki-testowe/app-debug.apk. Format paczek bez zmian w tym etapie.
+
+
+## Roadbook — wjazd na drogę nieutwardzoną
+
+RoadbookInstruction.surfaceNotice pokazuje wyróżniony komunikat w kratce i w
+powiększeniu: „Wjazd na drogę nieutwardzoną”, „Start na drodze nieutwardzonej”,
+„Zjazd na drogę nieutwardzoną” (rondo), ewentualnie „Odcinek nieutwardzony na
+rondzie”. Identyczne kryteria unpavedSurfaces jak w routingu: unpaved, gravel,
+fine_gravel, compacted, dirt, earth, ground, grass, sand, mud, pebblestone,
+woodchips. highway=track i brak surface same nie uzasadniają komunikatu.
+Wejście z nieznanego surface na jawny gravel również jest sygnalizowane;
+komunikat nie twierdzi, że poprzednia droga miała asfalt.
+
+Opcjonalny identity-set krawędzi nieutwardzonych budowany tylko dla roadbooka
+z allowGravel=true. Przejście między kolejnymi nieutwardzonymi ways nie tworzy
+powtórzonej instrukcji. Rzeczywiste wejście omija filtr istotności, w tym na
+węźle stopnia2 bez bocznych dróg. Komunikat łączy się z via lub manewrem,
+zjazd z ronda z jego instrukcją. Start w połowie krawędzi korzysta z sourceEdge.
+Paczki i cache zawierały surface już wcześniej; nie potrzeba ich regeneracji.
+
+UnpavedNoticeTest: wejście bez skrzyżowania, ciągłość gravel->dirt i via,
+wszystkie rozpoznawane powierzchnie, brak fałszywego oznaczenia track/unknown,
+wejście po nieznanym odcinku, połączenie via/komunikatu, brak indeksu w zwykłym
+GPX i po wyłączeniu szutru, start na częściowej krawędzi, zjazd z ronda.
+239 testów JVM i assembleDebug offline przeszły. Lokalna regresja bez szutru:
+63 instrukcje, 5 rond, 4428 identycznych punktów i dystans referencyjny bez zmian.
+Do sprawdzenia na telefonie: włączyć „Dopuszczaj drogi szutrowe” i „Generuj również
+roadbook”, porównać lokalizacje komunikatów z oznaczeniami nawierzchni w OSM.
+Nie wykonano wizualnej kontroli UI na Androidzie.
+
+Lokalny test Beskidy z włączonym szutrem również przeszedł przy limicie JVM
+256 MiB: 83 instrukcje, 3 komunikaty nawierzchni, indeks 155816 krawędzi
+nieutwardzonych. To test JVM, nie pomiar pamięci telefonu.

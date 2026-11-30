@@ -1,6 +1,8 @@
 package pl.example.gpxgenerator.routing
 
 import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -17,6 +19,7 @@ object NavAppDetector {
         NavAppInfo("net.osmand", "OsmAnd", isOsmAnd = true),
         NavAppInfo("net.osmand.plus", "OsmAnd+", isOsmAnd = true),
         NavAppInfo("net.osmand.dev", "OsmAnd Dev", isOsmAnd = true),
+        NavAppInfo("com.thorkracing.dmd2launcher", "DMD²"),
         NavAppInfo("cz.seznam.mapy", "Mapy.cz"),
         NavAppInfo("de.kurviger.k3", "Kurviger K3"),
         NavAppInfo("de.kurviger.app", "Kurviger"),
@@ -46,13 +49,23 @@ object NavAppDetector {
 
     fun openInApp(context: Context, appInfo: NavAppInfo, gpxUri: Uri): String {
         return runCatching {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(gpxUri, "application/gpx+xml")
+            fun fileIntent(action: String) = Intent(action).apply {
+                type = "application/gpx+xml"
+                if (action == Intent.ACTION_VIEW) {
+                    setDataAndType(gpxUri, "application/gpx+xml")
+                } else {
+                    putExtra(Intent.EXTRA_STREAM, gpxUri)
+                }
+                clipData = ClipData.newRawUri("Trasa GPX", gpxUri)
                 setPackage(appInfo.packageName)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            try {
+                context.startActivity(fileIntent(Intent.ACTION_VIEW))
+            } catch (_: ActivityNotFoundException) {
+                // Some navigation apps expose only an import/share receiver.
+                context.startActivity(fileIntent(Intent.ACTION_SEND))
+            }
             "Otwieranie trasy GPX w aplikacji ${appInfo.displayName}..."
         }.getOrElse { err ->
             "Błąd uruchamiania ${appInfo.displayName}: ${err.message}"

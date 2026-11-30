@@ -28,6 +28,7 @@ class GeneratorViewModel : ViewModel() {
     val loopDistance = mutableStateOf("100")
     val loopBearing = mutableStateOf(180.0)
     val allowGravel = mutableStateOf(false)
+    val generateRoadbook = mutableStateOf(false)
     val isLoading = mutableStateOf(false)
     val liveProgressText = mutableStateOf("Przygotowywanie...")
     val isSearchingStart = mutableStateOf(false)

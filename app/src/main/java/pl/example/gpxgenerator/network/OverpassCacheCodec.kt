@@ -14,9 +14,9 @@ import java.nio.file.StandardCopyOption
 
 /** Disk format only; no Android services, tested with temporary local files. */
 internal object OverpassCacheCodec {
-    private const val FORMAT_VERSION = 3
+    private const val FORMAT_VERSION = 4
 
-    /** v3 writer places these small fields before nodes/ways; never decode a graph for a bbox miss. */
+    /** v4 writer places these small fields before nodes/ways; never decode a graph for a bbox miss. */
     fun readBounds(file: File): RoadBounds? {
         FileReader(file).use { input ->
             JsonReader(input).use { reader ->
@@ -111,6 +111,7 @@ internal object OverpassCacheCodec {
                                 var surface: String? = null
                                 var direction: WayDirection? = null
                                 var motorcycleAccess: MotorcycleAccess? = null
+                                var roundabout: Boolean? = null
                                 if (waysList.size and 255 == 0) RouteMemoryBudget.check("drogi cache", 256 * 1024L)
                                 val nodeIds = ArrayList<Long>()
 
@@ -130,6 +131,7 @@ internal object OverpassCacheCodec {
                                             direction = WayDirection.entries.firstOrNull { it.name == value }
                                                 ?: return null
                                         }
+                                        "roundabout" -> roundabout = reader.nextBoolean()
                                         "motorcycleAccess" -> {
                                             val value = reader.nextString()
                                             motorcycleAccess = MotorcycleAccess.entries.firstOrNull { it.name == value }
@@ -148,7 +150,7 @@ internal object OverpassCacheCodec {
                                 }
                                 reader.endObject()
                                 waysList.add(OsmWay(id, nodeIds, highway, surface,
-                                    direction ?: return null, motorcycleAccess ?: return null))
+                                    direction ?: return null, motorcycleAccess ?: return null, roundabout ?: return null))
                             }
                             reader.endArray()
                             parsedWays = waysList
@@ -211,6 +213,7 @@ internal object OverpassCacheCodec {
                         } else {
                             writer.name("surf").nullValue()
                         }
+                        writer.name("roundabout").value(way.isRoundabout)
                         writer.name("direction").value(way.direction.name)
                         writer.name("motorcycleAccess").value(way.motorcycleAccess.name)
                         writer.name("nodes")

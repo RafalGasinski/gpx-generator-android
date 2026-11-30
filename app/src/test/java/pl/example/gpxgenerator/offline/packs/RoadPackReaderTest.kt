@@ -23,8 +23,8 @@ class RoadPackReaderTest {
     @get:Rule val temp = TemporaryFolder()
     private val bounds = RoadBounds(50.0, 20.0, 50.24, 20.49)
 
-    private fun fixture(): File = temp.newFile("pack-${System.nanoTime()}.gpxroads").also { file ->
-        javaClass.getResourceAsStream("/roadpacks/two-tiles.gpxroads")!!.use { file.writeBytes(it.readBytes()) }
+    private fun fixture(resource: String = "two-tiles.gpxroads"): File = temp.newFile("pack-${System.nanoTime()}.gpxroads").also { file ->
+        javaClass.getResourceAsStream("/roadpacks/$resource")!!.use { file.writeBytes(it.readBytes()) }
     }
 
     private fun rewrite(file: File, change: (MutableMap<String, ByteArray>) -> Unit): File {
@@ -53,6 +53,18 @@ class RoadPackReaderTest {
         val route = RoadRoutePlanner.findPath(graph, GeoPoint(50.15, 20.30), GeoPoint(50.10, 20.10))
         assertTrue(route.path.totalDistanceKm > 10)
         assertTrue(result.stats.describe().contains("ODbL"))
+    }
+
+    @Test fun `v2 preserves roundabouts while v1 remains readable`() {
+        val old = RoadPackReader.read(listOf(fixture()), bounds).roads
+        val current = RoadPackReader.read(listOf(fixture("two-tiles-v2.gpxroads")), bounds).roads
+        assertFalse(old.hasRoundaboutMetadata)
+        assertTrue(current.hasRoundaboutMetadata)
+        assertTrue(current.ways.single { it.id == 300L }.isRoundabout)
+        assertEquals(old.ways, current.ways.map { it.copy(isRoundabout = false) })
+        assertEquals(old.nodes, current.nodes)
+        val graph = OsmRoadGraph.build(current, RoutePreferences())
+        assertTrue(graph.roundaboutEdges.isNotEmpty())
     }
 
     @Test fun `direction access override and gravel preference are retained`() {

@@ -15,9 +15,9 @@ class LocalRoadRoutingCheck {
     private val start = GeoPoint(49.974,19.828)
     private val wadowice = GeoPoint(49.883,19.493)
 
-    private fun prepare(pack: File, bounds: RoadBounds): OsmRoadGraph {
+    private fun prepare(pack: File, bounds: RoadBounds, allowGravel: Boolean = false): OsmRoadGraph {
         val data = RoadPackReader.read(listOf(pack),bounds)
-        return OsmRoadGraph.buildOwned(data.roads,RoutePreferences(allowGravel = false))
+        return OsmRoadGraph.buildOwned(data.roads,RoutePreferences(allowGravel = allowGravel), includeRoadbookMetadata = true)
     }
 
     private fun checkTownRoute(pack: File) {
@@ -41,6 +41,20 @@ class LocalRoadRoutingCheck {
         val end = GeoPoint(49.6892,19.2058)
         val graph = prepare(pack,RoadBounds.around(start,end))
         val route = RoadRoutePlanner.findPath(graph,start,end)
+        val traced = RoadRoutePlanner.findPath(graph,start,end,captureTraversals = true)
+        assertNull(route.path.traversals)
+        assertEquals(route.path.pathPoints,traced.path.pathPoints)
+        assertEquals(route.path.totalDistanceKm,traced.path.totalDistanceKm,0.0)
+        assertEquals(route.path.pathPoints.size - 1,traced.path.traversals!!.size)
+        val bookStarted = System.nanoTime()
+        val book = pl.example.gpxgenerator.roadbook.RoadbookGenerator.generate(graph,traced.path)
+        val bookMs = (System.nanoTime() - bookStarted) / 1_000_000
+        assertEquals(traced.path.totalDistanceKm,book.totalDistanceKm,0.0)
+        assertTrue(book.instructions.zipWithNext().all { (a,b) -> a.pathIndex <= b.pathIndex && a.distanceKm <= b.distanceKm })
+        assertTrue(book.instructions.all { it.point == traced.path.pathPoints[it.pathIndex] })
+        println("Roundabouts: ${book.instructions.count { it.maneuver == pl.example.gpxgenerator.roadbook.RoadbookManeuver.ROUNDABOUT }}")
+        println("Roadbook: ${book.instructions.size} notes in $bookMs ms; mileage and GPX indices verified")
+        println("Roadbook capture: ${traced.path.traversals!!.size} traversals, identical GPX and distance")
         val reference = File(requireNotNull(requireNotNull(pack.parentFile).parentFile),".artifacts/road-packs/beskidy-test-route.gpx")
         require(reference.isFile) { "Reference GPX missing: $reference" }
         val xml = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(reference)
@@ -56,9 +70,22 @@ class LocalRoadRoutingCheck {
         println("Default pipeline heap: sampled ${heap.sampledMaxBytes / 1048576.0} MiB / limit ${heap.limitBytes / 1048576.0} MiB (read + graph + routing + XML check, no forced GC)")
     } }
 
+    private fun checkGravelRoadbook(pack: File) {
+        val start = GeoPoint(49.9961,20.0358)
+        val end = GeoPoint(49.6892,19.2058)
+        val graph = prepare(pack,RoadBounds.around(start,end),allowGravel = true)
+        val route = ViaRoutePlanner.findPath(graph,start,end,adaptStops = true,captureTraversals = true)
+        val book = pl.example.gpxgenerator.roadbook.RoadbookGenerator.generate(graph,route.path)
+        assertTrue(graph.unpavedEdges.isNotEmpty())
+        assertEquals(route.path.totalDistanceKm,book.totalDistanceKm,0.0)
+        assertTrue(book.instructions.all { it.point == route.path.pathPoints[it.pathIndex] })
+        println("Gravel roadbook: ${book.instructions.size} notes, ${book.instructions.count { it.surfaceNotice != null }} surface notices; ${graph.unpavedEdges.size} unpaved edges indexed")
+    }
+
     @Test fun checkTownStopsAndSouthLoops() {
         val pack = File(requireNotNull(System.getProperty("road.check.pack")))
         checkDefaultTrack(pack)
+        checkGravelRoadbook(pack)
         checkTownRoute(pack)
         checkCityVias(pack)
         val meta = RoadPackReader.inspect(pack)

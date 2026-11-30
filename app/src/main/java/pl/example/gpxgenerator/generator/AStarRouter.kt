@@ -11,7 +11,8 @@ import kotlin.math.sqrt
 
 data class AStarResult(
     val pathPoints: List<GeoPoint>,
-    val totalDistanceKm: Double
+    val totalDistanceKm: Double,
+    val traversals: List<RouteTraversal>? = null
 )
 
 private data class NodeScore(val nodeId: Long, val fScore: Double) : Comparable<NodeScore> {
@@ -25,7 +26,9 @@ object AStarRouter {
         startNodeId: Long,
         endNodeId: Long,
         extraNodes: Map<Long, GeoPoint> = emptyMap(),
-        extraEdges: Map<Long, List<OsmGraphEdge>> = emptyMap()
+        extraEdges: Map<Long, List<OsmGraphEdge>> = emptyMap(),
+        captureTraversals: Boolean = false,
+        sourceEdges: Map<OsmGraphEdge, OsmGraphEdge> = emptyMap()
     ): AStarResult? {
         val targetPoint = extraNodes[endNodeId] ?: graph.nodes[endNodeId] ?: return null
         val startPoint = extraNodes[startNodeId] ?: graph.nodes[startNodeId] ?: return null
@@ -39,6 +42,7 @@ object AStarRouter {
         RouteMemoryBudget.check("A*", 64 * 1024L)
         val queueGrowth = QueueGrowthGuard("kolejka A*")
         val state = RoutingState()
+        val selectedEdges = if (captureTraversals) HashMap<Long, OsmGraphEdge>() else null
 
         val openSet = PriorityQueue<NodeScore>()
 
@@ -53,7 +57,7 @@ object AStarRouter {
             val currNodeId = current.nodeId
 
             if (currNodeId == endNodeId) {
-                return reconstructPath(graph, state, endNodeId, extraNodes)
+                return reconstructPath(graph, state, endNodeId, extraNodes, selectedEdges, sourceEdges)
             }
 
             if (state.isClosed(currNodeId)) continue
@@ -70,6 +74,12 @@ object AStarRouter {
 
                 if (tentativeG < state.cost(neighborId)) {
                     state.improve(neighborId,tentativeG,edge.fromNodeId,edge.distanceKm)
+                    if (selectedEdges != null) {
+                        if (selectedEdges.size and 1023 == 0) {
+                            RouteMemoryBudget.check("historia krawędzi roadbooka", (selectedEdges.size + 1024L) * 64)
+                        }
+                        selectedEdges[neighborId] = edge
+                    }
 
                     val neighborPoint = extraNodes[neighborId] ?: graph.nodes[neighborId]
                     if (neighborPoint != null) {
@@ -88,9 +98,12 @@ object AStarRouter {
         graph: OsmRoadGraph,
         state: RoutingState,
         endNodeId: Long,
-        extraNodes: Map<Long, GeoPoint>
+        extraNodes: Map<Long, GeoPoint>,
+        selectedEdges: Map<Long, OsmGraphEdge>?,
+        sourceEdges: Map<OsmGraphEdge, OsmGraphEdge>
     ): AStarResult {
         val points = ArrayList<GeoPoint>()
+        val traversals = selectedEdges?.let { ArrayList<RouteTraversal>() }
         var curr = endNodeId
         var totalDistKm = 0.0
         while (true) {
@@ -98,10 +111,17 @@ object AStarRouter {
             (extraNodes[curr] ?: graph.nodes[curr])?.let { points.add(it) }
             totalDistKm += state.distance(curr)
             if (!state.hasParent(curr)) break
+            if (traversals != null) {
+                val edge = requireNotNull(selectedEdges?.get(curr))
+                val from = requireNotNull(extraNodes[edge.fromNodeId] ?: graph.nodes[edge.fromNodeId])
+                val to = requireNotNull(extraNodes[edge.toNodeId] ?: graph.nodes[edge.toNodeId])
+                traversals.add(RouteTraversal(edge, sourceEdges[edge] ?: edge, from, to))
+            }
             curr = state.parent(curr)
         }
         points.reverse()
-        return AStarResult(points,totalDistKm)
+        traversals?.reverse()
+        return AStarResult(points,totalDistKm,traversals)
     }
 
     private fun fastFlatDistanceKm(

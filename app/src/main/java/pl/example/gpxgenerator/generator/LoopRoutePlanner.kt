@@ -32,7 +32,7 @@ object LoopRoutePlanner {
         return Plan(start, targetKm, direction, alternatives)
     }
 
-    fun findPath(graph: OsmRoadGraph, plan: Plan, onProgress: (String) -> Unit = {}): Result {
+    fun findPath(graph: OsmRoadGraph, plan: Plan, captureTraversals: Boolean = false, onProgress: (String) -> Unit = {}): Result {
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Przerwano wyznaczanie pętli")
         val preparationStarted = System.nanoTime()
         val components = RoadComponents(graph, stronglyConnected = true)
@@ -61,7 +61,7 @@ object LoopRoutePlanner {
             snapMs += (System.nanoTime() - selectionStarted) / 1_000_000
             if (via.any { it == null } || via.filterNotNull().zip(targets).any { (point, target) ->
                     point.distanceTo(target) > minOf(5.0, plan.targetKm / 10) }) { rejectedTargets++; continue }
-            val initial = try { ViaRoutePlanner.findConstrained(graph, actualStart, via.filterNotNull(), allowed) {
+            val initial = try { ViaRoutePlanner.findConstrained(graph, actualStart, via.filterNotNull(), allowed, captureTraversals) {
                 onProgress("Pętla ${index + 1}/${plan.alternatives.size}: $it")
             } } catch (e: InterruptedIOException) { throw e }
               catch (e: RoutingMemoryException) { throw e }
@@ -72,7 +72,7 @@ object LoopRoutePlanner {
             if (through == null) { rejectedTurns++; continue }
             val route = if (through == initial.viaPoints) initial else {
                 onProgress("Pętla ${index + 1}: przesuwanie punktów pomocniczych na przelotowe drogi...")
-                val corrected = try { ViaRoutePlanner.findConstrained(graph, actualStart, through, allowed) {
+                val corrected = try { ViaRoutePlanner.findConstrained(graph, actualStart, through, allowed, captureTraversals) {
                     onProgress("Pętla ${index + 1}, korekta punktów: $it")
                 } } catch (e: InterruptedIOException) { throw e }
                   catch (e: RoutingMemoryException) { throw e }

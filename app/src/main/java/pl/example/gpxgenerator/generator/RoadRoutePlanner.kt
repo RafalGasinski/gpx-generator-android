@@ -20,10 +20,12 @@ object RoadRoutePlanner {
     const val MAX_SNAP_DISTANCE_KM = 0.2
 
     fun findPath(graph: OsmRoadGraph, start: GeoPoint, end: GeoPoint,
-                 maxSnapKm: Double = MAX_SNAP_DISTANCE_KM, allowedNode: ((Long) -> Boolean)? = null): RoadRouteResult {
+                 maxSnapKm: Double = MAX_SNAP_DISTANCE_KM, allowedNode: ((Long) -> Boolean)? = null,
+                 captureTraversals: Boolean = false): RoadRouteResult {
         val snapStarted = System.nanoTime()
         val startSnap = snap(graph, start, "Start", maxSnapKm, allowedNode)
         val endSnap = snap(graph, end, "Meta", maxSnapKm, allowedNode)
+        val sources = if (captureTraversals) java.util.IdentityHashMap<OsmGraphEdge, OsmGraphEdge>() else null
         val extraNodes = mutableMapOf<Long, GeoPoint>()
         val extraEdges = mutableMapOf<Long, MutableList<OsmGraphEdge>>()
 
@@ -40,9 +42,9 @@ object RoadRoutePlanner {
         }
 
         fun connect(from: Long, to: Long, edge: OsmGraphEdge, fraction: Double) {
-            extraEdges.getOrPut(from) { mutableListOf() }.add(
-                edge.copy(fromNodeId = from, toNodeId = to, distanceKm = edge.distanceKm * fraction)
-            )
+            val partial = edge.copy(fromNodeId = from, toNodeId = to, distanceKm = edge.distanceKm * fraction)
+            sources?.put(partial, edge)
+            extraEdges.getOrPut(from) { mutableListOf() }.add(partial)
         }
 
         val startId = nodeId(startSnap)
@@ -71,7 +73,7 @@ object RoadRoutePlanner {
         }
 
         val searchStarted = System.nanoTime()
-        val path = AStarRouter.findPath(graph, startId, endId, extraNodes, extraEdges)
+        val path = AStarRouter.findPath(graph, startId, endId, extraNodes, extraEdges, captureTraversals, sources ?: emptyMap())
             ?: throw IOException("Brak połączenia między dopasowanymi punktami po drogach bocznych. Przesuń pinezki na połączone drogi.")
         val searchFinished = System.nanoTime()
         val points = path.pathPoints.filterIndexed { index, point ->

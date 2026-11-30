@@ -26,7 +26,9 @@ class WayDirectionTest {
 
     @Test
     fun `roundabout without oneway follows OSM node order`() {
-        val graph = graph(parse("\"junction\":\"roundabout\"", loop = true))
+        val data = parse("\"junction\":\"roundabout\"", loop = true)
+        assertEquals(true, data.ways.single().isRoundabout)
+        val graph = graph(data)
         assertEquals(listOf(graph.nodes[1], graph.nodes[2], graph.nodes[3]),
             requireNotNull(AStarRouter.findPath(graph, 1, 3)).pathPoints)
         assertEquals(listOf(graph.nodes[3], graph.nodes[4], graph.nodes[1]),

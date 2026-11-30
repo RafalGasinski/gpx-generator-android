@@ -88,7 +88,7 @@ internal object OverpassParser {
                             val direction = WayDirection.fromTags(oneway, junction)
                             if (direction != null) {
                                 val motorcycleAccess = MotorcycleAccess.fromTags(access, vehicle, motorVehicle, motorcycle)
-                                ways.add(OsmWay(id, nodeIds, highway, surface, direction, motorcycleAccess))
+                                ways.add(OsmWay(id, nodeIds, highway, surface, direction, motorcycleAccess, junction == "roundabout"))
                             }
                         }
                     }
