@@ -1,5 +1,6 @@
 package pl.example.gpxgenerator.network
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import com.google.gson.stream.JsonReader
 import com.google.gson.Strictness
 import com.google.gson.stream.JsonToken
@@ -9,6 +10,8 @@ import java.io.Reader
 /** Streaming parser shared by Android and isolated JVM tests. */
 internal object OverpassParser {
     fun parse(charReader: Reader): OverpassResponseData {
+        RouteMemoryBudget.check("parsowanie HTTP", 1024 * 1024L)
+        var elementCount = 0
         val tempNodes = HashMap<Long, GeoPoint>(20000)
         val ways = ArrayList<OsmWay>(3000)
         val referencedNodeIds = HashSet<Long>(20000)
@@ -24,6 +27,7 @@ internal object OverpassParser {
                     hasElements = true
                     reader.beginArray()
                     while (reader.hasNext()) {
+                        if (elementCount++ and 1023 == 0) RouteMemoryBudget.check("parsowanie HTTP", 256 * 1024L)
                         reader.beginObject()
                         var type = ""
                         var id = 0L
@@ -49,6 +53,7 @@ internal object OverpassParser {
                                     nodeIds = ArrayList()
                                     reader.beginArray()
                                     while (reader.hasNext()) {
+                                        if (nodeIds.size and 1023 == 0) RouteMemoryBudget.check("geometria HTTP", 64 * 1024L)
                                         val nId = reader.nextLong()
                                         nodeIds.add(nId)
                                         referencedNodeIds.add(nId)

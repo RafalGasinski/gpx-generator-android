@@ -120,3 +120,245 @@ więc nie gwarantuje eliminacji timeoutów. Szczegóły: https://overpass.ch/doc
   Nie wdrożono zmiany grafu/routera. Następny sensowny etap: jedna kompaktowa
   kolekcja grafu z zachowaniem kolejności iteracji i dokładnego śladu,
   pomiar porównawczy przed/po; nie optymalizować kolejny raz ZIP na wyczucie.
+
+- Po commicie użytkownika 112a7b2 wdrożono jeden etap: CompactLongMap dla
+  gotowego graph.nodes (LongArray + tablica punktów + porządek iteracji).
+  Zachowuje dokładnie kolejność źródła; nie przechowuje starej mapy.
+  Graph.build konwertuje dopiero po obliczeniu krawędzi; adjacency/koszty/
+  geometria/snap/A* bez zmian. Działa dla paczek i HTTP/cache.
+  152 normalne testy i APK offline przeszły. Realny GPX 4428 punktów zgodny,
+  dystans identyczny. JVM live graph 158,83→138,43 MiB (-20,40), ale
+  graf+źródło podczas konwersji 167,64→181,80 MiB (+14,16). Routing sampled
+  peak 235,21→232,27 MiB. Nie utożsamiać oszczędności live graph z peak;
+  czekamy na telefon. Szczegóły w docs/TESTING.md i widocznym raporcie
+  paczki-testowe/porownanie-pamieci-mapa-wezlow.md. Paczka bez zmian.
+
+- Dodano do 5 punktów via: stabilne ID w ViewModel, mapa z numerami 1–5,
+  równe przyciski Start/Meta, wyszukiwanie/koordynaty, kolejność i usuwanie.
+  Wyniki wyszukiwania chronione rewizją przed nadpisaniem zmienionego punktu.
+  ViaRoutePlanner składa kolejne odcinki istniejącego routera na jednym grafie,
+  bez prostych łączników. Bbox zawiera wszystkie punkty dla HTTP i paczek;
+  via eksportowane w GPX i przekazywane do OsmAnd. Limit 5 = do 6 odcinków.
+  Stan przetrwa obrót przez ViewModel, bez gwarancji odtworzenia po zabiciu procesu.
+  168 testów offline; ręczne sprawdzenie UI/telefonu pozostaje użytkownikowi.
+
+- Pierwszy tryb Pętla: 10–200 km i osiem kierunków, dwa automatyczne via,
+  maksymalnie trzy warianty na jednym grafie i jednym zbiorczym bbox.
+  LoopRoutePlanner używa ViaRoutePlanner bez zmiany algorytmu A*. Dobiera
+  pobliskie węzły z wychodzącymi krawędziami. Odrzuca powtórzenia >45%
+  i błąd długości >60%; wynik >20% od celu pokazuje ostrzeżenie.
+  Numerowane automatyczne via na mapie są tylko do odczytu. Start można
+  przesuwać; ręczne via i meta zachowane przy przełączaniu trybów.
+  Parametry trzyma ViewModel. 176 testów offline, bez testów telefonu/HTTP.
+  Nie gwarantować dokładnego dystansu ani idealnego braku powtórzeń.
+
+## Automatyczna dystrybucja paczek — analiza zapisana 2026-11-29
+
+- Użytkownik chce wybór regionu w UI i automatyczne pobieranie zamiast
+  ręcznego importu. Na tym etapie zamówił analizę, bez implementacji.
+  Poniższe punkty są rekomendacją, nie zatwierdzonym wdrożeniem.
+- Proponowany początek: katalog 16 województw w sekcji „Dane drogowe offline”,
+  rozmiar pobrania, data danych, postęp, usuwanie i aktualizacje. Zachować
+  import z pliku jako opcję dodatkową. Późniejszy etap: dobieranie brakujących
+  paczek do obszaru konkretnej trasy. Podkład mapy i wyszukiwarka pozostają
+  osobnymi usługami; paczki nie zapewniają pełnej mapy/geokodowania offline.
+- Oddzielić regiony UI od plików: województwo lub region turystyczny wskazuje
+  wspólne paczki z regularnej siatki około 1° × 1°. Wspólny plik pobieramy raz,
+  nawet jeśli należy do kilku regionów. Wewnątrz zachować fragmenty 0,25°.
+  Cel rozmiaru pojedynczego pliku 10–50 MB, większe dopuszczalne po pomiarze.
+- Zmierzona paczka paczki-testowe/beskidy-test.gpxroads: 8 375 888 B,
+  bbox 49.64,19.09,50.05,20.15, około 3462 km², 15 fragmentów,
+  suma nieskompresowanych fragmentów 17 453 652 B. Ekstrapolacja powierzchniowa
+  na Polskę daje około 760 MB. Roboczy przedział 0,5–1,5 GB; do planowania
+  przyjąć 2 GB na wydanie. To NIE pomiar wygenerowanej Polski. Zweryfikować
+  gęstość dróg, szutry, powielenia graniczne i dodatkowe obszary przygraniczne.
+  Źródłowy PBF Polski miał podczas analizy około 2 GB, zawiera inne dane
+  niż nasze paczki. Duży zestaw na dysku nie oznacza załadowania całości do RAM.
+- Obecny czytnik wymaga pełnego pokrycia prostokąta. Nieregularny wyciąg
+  województwa/kraju nie gwarantuje pokrycia jego bbox. Nie deklarować fałszywego
+  pełnego pokrycia; przy granicy pozyskać także potrzebne dane sąsiadów albo
+  przeprojektować model pokrycia. Preferowana rekomendacja: pełne prostokąty
+  z danymi przygranicznymi, zachowane OSM ID i spójny czasowo zestaw źródeł.
+- Przygotowanie poza telefonem: pobranie źródeł → wspólne przetworzenie
+  i podział → walidacja kompletności/sum i tras przez granice → wysłanie
+  paczek → publikacja katalogu na końcu. Na początek wydanie miesięczne
+  uruchamiane ręcznie, później harmonogram na maszynie budującej lub CI.
+  Obecny build_pack.py tworzy jedną paczkę na wywołanie; warto rozszerzyć
+  go o wiele wyjść ze wspólnego przebiegu zamiast wielokrotnego skanowania PBF.
+  Koszt generowania jest osobny od kosztu hostingu gotowych plików.
+- Katalog statyczny JSON: regiony, stabilne ID paczek, wydanie danych,
+  pokrycie, rozmiary, URL i sumy kontrolne. Bez konieczności kont/backendu
+  aplikacyjnego. Pobieranie w tle, wznowienie, strumieniowo na dysk,
+  weryfikacja przed aktywacją. Aktualizować wymagany zestaw spójnie:
+  obecny czytnik odrzuca konflikty nakładających się paczek z różnych dat.
+  Zachować działające stare wydanie do zakończenia pobrania nowego.
+- Rekomendowany hosting: Cloudflare R2 Standard + własna domena.
+  Cennik sprawdzony w poprzedniej analizie (2026-11-24), nie gwarancja
+  przyszłych stawek: 10 GB-month, 1 mln operacji A i 10 mln B miesięcznie
+  bez opłat; transfer wychodzący bez opłat; ponad limit storage $0,015/GB-month.
+  Dwa wydania po 2 GB mieszczą się w limicie storage. Uwzględniać operacje
+  i koszt domeny. r2.dev służy do zastosowań nieprodukcyjnych.
+- Alternatywy: GitHub Releases na publiczną betę (dokumentacja: plik <2 GiB,
+  do 1000 plików/wydanie, brak limitu łącznego rozmiaru wydania i transferu).
+  Backblaze B2: pierwsze 10 GB bez opłat, transfer bezpośredni do 3× średniego
+  storage bez opłat, potem $0,01/GB; połączenie z Cloudflare CDN może usuwać
+  opłaty transferowe B2, ale zwiększa konfigurację. Dla tego projektu R2 prostsze.
+  Przykład skali: 10 tys. pobrań po 100 MB ≈ 1 TB transferu.
+- Dystrybucja paczek OSM możliwa na ODbL: zachować licencję bazy pochodnej,
+  atrybucję i informacje źródłowe. Nie mylić licencji danych z licencją aplikacji.
+- Proponowany następny krok po autoryzacji: trzy sąsiadujące regiony,
+  rzeczywiste rozmiary, katalog i pobieranie z R2, test aktualizacji i tras
+  przez granice; dopiero potem cała Polska. Nadal bez rosyjskich usług.
+
+Źródła analizy (cenniki i warunki ponownie sprawdzić przed uruchomieniem):
+- https://developers.cloudflare.com/r2/pricing/
+- https://developers.cloudflare.com/r2/buckets/public-buckets/
+- https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases
+- https://www.backblaze.com/cloud-storage/pricing
+- https://www.backblaze.com/docs/cloud-storage-deliver-public-backblaze-b2-content-through-cloudflare-cdn
+- https://download.geofabrik.de/europe/poland/index.html
+- https://www.geofabrik.de/en/data/download.html
+- https://www.openstreetmap.org/copyright
+
+- 2026-11-29: dodano wybór wyglądu Systemowy / Jasny / Ciemny pod nagłówkiem.
+  Domyślnie systemowy, ustawienie zachowane w SharedPreferences appearance/theme_mode.
+  AppTheme wybiera paletę Material3; przełączenie przez rekompozycję nie restartuje
+  Activity ani zadania routingu. Paski systemowe dopasowane przez enableEdgeToEdge,
+  zawartość uwzględnia safeDrawingPadding. Mapa: lokalny filtr TilesOverlay.INVERT_COLORS
+  tylko na podkładzie, jaśniejszy ślad i obramowanie wybranej pinezki w ciemnym trybie.
+  Bez zmiany dostawcy kafelków. 176 testów offline i APK przeszły; wygląd, paski
+  systemowe, restart i przełączanie podczas generowania wymagają testu telefonu.
+
+- Zgłoszenie po trybie ciemnym: via Skawina/Wadowice zwracały brak połączenia,
+  pętle ze Skawiny na S 10/20/25/100 km (paczka, bez szutru) również.
+  Telefon dla trasy testowej: przed 32 MB → po 191 MB, maksimum 244 MB;
+  przygotowanie danych 6,5 s, graf 1,5 s, dopasowanie 2 s. Wcześniejszy limit
+  sterty 256 MB; mały zapas, nie twierdzić, że optymalizacja pamięci potwierdzona.
+- Poprawka dopasowania: standardowa trasa najpierw jak dotychczas (200 m).
+  Po błędzie próba globalnego dopasowania wszystkich punktów do wspólnej silnie
+  spójnej sieci, do 1 km, maksymalnie trzy pobliskie komponenty. RoadComponents
+  scala drogi dwukierunkowe, następnie iteracyjnie analizuje skierowane cykle
+  (Kosaraju na grafie skondensowanym). Same słabe komponenty nie wystarczyły.
+  Ograniczenia snapowania dotyczą obu końców krawędzi i są zachowane w routerze.
+  A* i filtry kategorii/dostępu pozostają bez zmian, bez prostych łączników.
+  Metoda konserwatywna: nie gwarantuje naprawy każdej trasy jednokierunkowej.
+  Udane zwykłe trasy nie tworzą indeksu komponentów. Analiza wymaga dodatkowych
+  tablic roboczych; nie deklarować poprawy RAM ani czasów na telefonie.
+- Pętle dobierają start i punkty do jednej silnie spójnej sieci, sprawdzają
+  pięć wariantów (również przesunięcie kąta), bez kolejnych pobrań/grafów.
+  Komunikaty podają powody odrzucenia. Krótkie pętle mogą nadal mieć znaczny
+  udział powrotów, obecny próg 45% zachowany. Po sukcesie pinezki formularza
+  przechodzą na rzeczywiste dopasowane pozycje; przesunięcie >200 m ma komunikat.
+- Testy: dodano regresje izolowanych dróg, ograniczeń przesunięcia, kierunków,
+  skierowanych cykli, jednokierunkowych ślepych odnóg i osobnych OSM ID.
+  Osobny opt-in :app:checkLocalRoadRouting, lokalna paczka, JVM 512 MiB,
+  bez HTTP/emulatora/histogramów GC. Nie jest częścią normalnych testów.
+  Przybliżone centra testu: Skawina 49.974,19.828, Wadowice 49.883,19.493;
+  nie są to dokładne współrzędne pinezek/geokodera użytkownika.
+
+- Końcowa weryfikacja: 181 normalnych testów + 1 osobny test lokalny przeszły,
+  APK debug zbudowane offline. Kontrola rzeczywistych bbox odczytu (nie całej
+  paczki): Skawina–Wadowice 35,6433 km, snap 16/648 m; Kraków → Via Skawina
+  → Via Wadowice → Żywiec 145,7185 km. Pętle S cele 10/20/25/100 km:
+  10,6635 / 17,7999 / 20,1921 / 109,5061 km; przybliżone powtórzenia
+  40,3 / 10,3 / 14,5 / 4,0%. Nowy pomiar na telefonie jeszcze wymagany.
+
+- 2026-11-30: pierwszy etap ochrony pamięci. RouteMemoryBudget obejmuje
+  synchroniczne generowanie na wątku IO (ThreadLocal z finally/remove).
+  Budżet wg Runtime.maxMemory, rezerwa limit/8 ograniczona do 16–32 MiB;
+  dla 256 MiB zostawia 32 MiB. Kontrole uwzględniają bieżącą zajętą stertę
+  i przewidywane duże alokacje. Bez wymuszania GC i bez largeHeap.
+  Kontrole: paczka/HTTP/cache/łączenie fragmentów, graf, kompaktowanie węzłów,
+  analiza komponentów, snap, A*, łączenie odcinków i wynik na mapie.
+  RoutingMemoryException dziedziczy IOException, ale jest jawnie propagowany
+  przez cache, HTTP i plannery: nie powoduje kolejnych mirrorów/adaptacji/pętli.
+  UI pokazuje komunikat o zapobiegawczym przerwaniu i pozostawieniu zapasu.
+  Zwykłe nieudane trasy nadal mają odrębne komunikaty.
+- A*: trzy kolekcje początkowe po 1024 zamiast graph.nodes.size/2, rosną według
+  potrzeb; sprawdzenie przed wzrostem tablic i kolejki, checkpoint co 256
+  iteracji. Koszty, heurystyka, porządek krawędzi/kolejki i wynik bez zmian.
+  193 testy jednostkowe offline (12 nowych budżetu/propagacji) + osobny test
+  lokalnej paczki przeszły. Trasa domyślna: 4428 punktów zgodnych z GPX,
+  dystans identyczny bitowo 100.58715812394955 km; test tej trasy z aktywnym
+  budżetem na HotSpot JVM 512 MiB. Miasta/via i pętle nadal przechodzą.
+  Test na Androidzie i wpływ na szczyt/czas nadal niepotwierdzone.
+- Ochrona jest kooperacyjna i konserwatywna: może odmówić operacji z powodu
+  obiektów oczekujących na GC; nie gwarantuje braku wszystkich OOM.
+  Rezerwa dotyczy sterty zarządzanej, nie pamięci natywnej, GPU ani zabicia
+  procesu przez system. Import/eksport poza generowaniem i renderowanie UI
+  nie są w tym samym zakresie budżetu; wynik ma tylko preflight przed oddaniem
+  do UI. Nie przedstawiać jako pełnej optymalizacji grafu ani gwarancji
+  działania każdej trasy 100 km na stercie 256 MiB.
+
+- 2026-11-30: automatyczne via pętli mają być przelotowe; ręczne via mogą
+  wymagać odwiedzenia ślepej odnogi. Dodano indeksy połączeń odcinków
+  w ItineraryResult oraz LoopThroughStops: wykrywa dokładne cofanie geometrii
+  przy automatycznym punkcie, przechodzi do początku całej takiej odnogi
+  i proponuje przesunięcie via na istniejący punkt rozjazdu. Pętla ponownie
+  liczy odcinki istniejącym routerem, bez prostych łączników i bez ręcznego
+  przeliczania dystansu. Najwyżej jedna korekta na wariant; nadal wymagające
+  zawracania, zdegenerowane lub zlewające się punkty powodują odrzucenie
+  wariantu. Prawdziwe zakręty 180° bez cofania tą samą geometrią pozostają.
+  Ręczne trasy/via nie używają tej korekty. Maksymalnie 30 wyszukiwań A*
+  dla pięciu wariantów (wcześniej 15), bez dodatkowego pobierania/budowy grafu;
+  budżet pamięci i propagacja odmowy nadal obowiązują.
+- 198 testów offline + osobny test paczki przeszły, APK zbudowane.
+  4428 punktów trasy domyślnej i jej dystans nadal identyczne. Miasta i ręczne
+  via bez zmiany wyniku. Pętle Skawina S bez szutru, dokładny bbox żądania:
+  cele 10/20/25/100 km → 13.2234/14.9332/14.9332/100.9462 km; powtórzenia
+  około 0/2/2/0.1%. Przy wszystkich automatycznych via sprawdzono brak
+  odcinka do zawrócenia. Krótkie pętle gorzej trafiają w dystans po usunięciu
+  sztucznych dojazdów; komunikat odchylenia >20% zachowany. To nie gwarancja
+  braku powtórzeń/zawracania w każdym innym miejscu trasy.
+- Wyjaśnienie użytkownikowi: Wadowice w testach pochodziły z wcześniejszego
+  zgłoszenia „Jak wpisuje nazwy miast np Skawina Wadowice...”. Test pętli
+  startował tylko w Skawinie; Wadowice były osobnym testem trasy/ręcznych via.
+
+- 2026-11-30, etap 2 pamięci na prośbę użytkownika: poprzednia blokada
+  32 MiB odmawiała działającej trasy Kraków–Żywiec. Produkcyjne MemoryBudget.system
+  nie blokuje na podstawie aktualnie zajętej sterty/rezerwy (obejmuje śmieci
+  czekające na GC); pozostaje kontrola jednoznacznie za dużych planowanych
+  alokacji względem całego limitu. Ścisłe budżety tylko przez jawne wstrzyknięcie
+  w testach. To NIE pełna ochrona przed OOM. Bez largeHeap i System.gc w aplikacji.
+- Graf: CompactLongMap powstaje przed krawędziami. Wewnętrzny buildOwned,
+  używany dla prywatnego wyniku odczytu/pobrania, czyści źródłowy HashMap
+  węzłów po migawce; publiczny build zachowuje wejście. Punkty współdzielone.
+  CompactAdjacency współdzieli indeks węzłów zamiast drugiego HashMap z Longami
+  i wpisami. Dwa przebiegi dróg: liczenie stopni i listy dokładnej pojemności,
+  następnie krawędzie. Tymczasowy indeks kolejności i liczniki opuszczają
+  stos przed kolejnymi dużymi alokacjami. Zachowano kolejność iteracji starego
+  HashMap (ma znaczenie dla snapowania), kolejność krawędzi, koszty i geometrię.
+- A*: RoutingState — rosnące tablice prymitywne kosztów, rodziców, długości
+  poprzedniej krawędzi i flag odwiedzenia zamiast trzech map/zbioru z boxowaniem.
+  PriorityQueue i jej porównania bez zmian. Rekonstrukcja bez dodatkowej listy
+  boxed Long. Stan obsługuje wszystkie Long, także wirtualne ujemne ID.
+- 203 normalne testy + test lokalnych tras + profiler przeszły offline.
+  checkLocalRoadRouting ma teraz domyślny limit JVM 256 MiB (opcjonalne
+  -ProadCheckHeap=512m). Domyślne 4428 punktów GPX oraz dystans
+  100.58715812394955 km identyczne; miasta, ręczne via i pętle bez zmian.
+  Wszystkie te trasy przeszły przy limicie JVM 256 MiB, bez wymuszania GC.
+- Porównanie dwóch profilerów HotSpot 512 MiB (histogramy wymuszają GC tylko
+  w narzędziu): graf ze źródłem 181.92 → 125.25 MiB, sam graf 138.47 → 112.25,
+  graf+wynik po GC 138.89 → 112.66. Próbkowane maksimum tylko FAZY ROUTINGU
+  272.81 → 181.28 MiB. To nie globalny szczyt procesu i nie wynik Android ART.
+  Pojedyncze czasy JVM: odczyt 849 → 876 ms, graf 264 → 520 ms (dwa przebiegi),
+  router 750 → 709 ms; nie przedstawiać jako benchmark/przyspieszenie.
+  565761 węzłów i 941164 krawędzie niezmienione. Raport przed:
+  .artifacts/memory-profile-before-stage2/report.json, po:
+  .artifacts/memory-profile/report.json.
+- Osobny pomiar CAŁEGO przebiegu domyślnej trasy na JVM 256 MiB bez jawnego GC:
+  sampler 100 ms osiągnął 239.51 MiB (odczyt + graf + A* + weryfikacja XML GPX).
+  Nie porównywać tej wartości z maksimum samego routingu po histogramach GC
+  ani z 244 MB telefonu. Zajęta sterta obejmuje także nieposprzątane obiekty.
+  Mniejszy żywy graf/zestaw roboczy nie gwarantuje proporcjonalnego spadku
+  maksimum samplera. Test realnego telefonu po aktualizacji pozostaje wymagany.
+
+- Telefon po etapie 2 pamięci: pomiar 1 przed 6 MB → po 157 MB, maksimum
+  193 MB, czas łączny 20 s; pomiar 2 przed 6 MB → po 156 MB, maksimum
+  183 MB, czas łączny 14 s. Przy wcześniej podanym limicie 256 MB zapas
+  do maksimum 63/73 MB. Wcześniej 32 → 191 MB, maksimum 244 MB; spadek
+  obserwowanego maksimum 51/61 MB, lecz baza procesu różna (6 zamiast 32 MB),
+  więc nie przypisywać całej różnicy optymalizacji ani traktować jako
+  kontrolowanego benchmarku. Nie podano faz czasowych, cache/szutru ani
+  jednoznacznego potwierdzenia identycznych pinezek w tych dwóch pomiarach.
+  Nie wnioskować o wycieku, rozgrzaniu cache lub przyspieszeniu z 20 → 14 s.

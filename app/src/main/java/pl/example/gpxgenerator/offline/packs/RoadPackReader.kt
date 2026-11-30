@@ -1,5 +1,6 @@
 package pl.example.gpxgenerator.offline.packs
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import com.google.gson.Gson
 import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.network.*
@@ -52,6 +53,7 @@ object RoadPackReader {
     }
 
     fun read(files: List<File>, bounds: RoadBounds, onProgress: (String) -> Unit = {}): RoadPackData = checked {
+        RouteMemoryBudget.check("odczyt paczki")
         validBounds(bounds)
         requireData(files.isNotEmpty(), "Dodaj paczkę dróg .gpxroads obejmującą trasę.")
         val start = System.nanoTime()
@@ -71,8 +73,10 @@ object RoadPackReader {
             ZipFile(file).use { zip ->
                 for (tile in meta.tiles) {
                     if (tile.x to tile.y !in selectedKeys) continue
+                    RouteMemoryBudget.check("fragment paczki", tile.nodes * 128L + tile.ways * 128L + tile.bytes)
                     val data = tileStream(zip, tile) { readTile(it, tile) }
-                    for (way in data.ways) {
+                    for ((wayIndex, way) in data.ways.withIndex()) {
+                        if (wayIndex and 255 == 0) RouteMemoryBudget.check("łączenie fragmentów paczki", 256 * 1024L)
                         if (!wayIntersects(way, data.nodes, bounds)) continue
                         val old = ways[way.id]
                         requireData(old == null || old == way,
@@ -138,7 +142,8 @@ object RoadPackReader {
         val nodeCount = input.readInt(); val wayCount = input.readInt()
         requireData(nodeCount == tile.nodes && wayCount == tile.ways, "Nieprawidłowe liczniki fragmentu OSM")
         val nodes = HashMap<Long, GeoPoint>()
-        repeat(nodeCount) {
+        repeat(nodeCount) { index ->
+            if (index and 1023 == 0) RouteMemoryBudget.check("węzły paczki", 256 * 1024L)
             val id = input.readLong(); val lat = input.readInt(); val lon = input.readInt()
             requireData(id > 0 && lat in -900_000_000..900_000_000 && lon in -1_800_000_000..1_800_000_000,
                 "Nieprawidłowy węzeł fragmentu OSM")
@@ -146,7 +151,8 @@ object RoadPackReader {
         }
         val ids = HashSet<Long>()
         val ways = ArrayList<OsmWay>()
-        repeat(wayCount) {
+        repeat(wayCount) { index ->
+            if (index and 255 == 0) RouteMemoryBudget.check("drogi paczki", 256 * 1024L)
             val id = input.readLong()
             val highway = highways.getOrNull(input.readUnsignedByte()) ?: throw IOException("Nieznana kategoria drogi OSM")
             val direction = WayDirection.entries.getOrNull(input.readUnsignedByte()) ?: throw IOException("Nieznany kierunek drogi OSM")
@@ -159,6 +165,7 @@ object RoadPackReader {
             }
             val count = input.readInt()
             requireData(id > 0 && ids.add(id) && count in 2..100_000, "Nieprawidłowa geometria drogi OSM")
+            RouteMemoryBudget.check("geometria drogi w paczce", count * 8L + 64)
             val refs = LongArray(count)
             repeat(count) { index ->
                 val node = input.readLong()

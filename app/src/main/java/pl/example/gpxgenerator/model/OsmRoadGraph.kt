@@ -1,5 +1,6 @@
 package pl.example.gpxgenerator.model
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import pl.example.gpxgenerator.network.OverpassResponseData
 import pl.example.gpxgenerator.network.WayDirection
 import pl.example.gpxgenerator.network.MotorcycleAccess
@@ -54,40 +55,88 @@ class OsmRoadGraph(
             "sand", "mud", "pebblestone", "woodchips"
         )
 
-        fun build(responseData: OverpassResponseData, preferences: RoutePreferences): OsmRoadGraph {
-            val nodes = responseData.nodes
-            val adjMap = HashMap<Long, MutableList<OsmGraphEdge>>(nodes.size)
+        fun build(responseData: OverpassResponseData, preferences: RoutePreferences): OsmRoadGraph =
+            buildGraph(responseData, preferences, consumeNodes = false)
 
+        /** Only callers owning the downloaded/read dataset may release its source node map. */
+        internal fun buildOwned(responseData: OverpassResponseData, preferences: RoutePreferences): OsmRoadGraph =
+            buildGraph(responseData, preferences, consumeNodes = true)
+
+        private fun eligibleCost(way: pl.example.gpxgenerator.network.OsmWay, preferences: RoutePreferences): Double? =
+            if (way.motorcycleAccess == MotorcycleAccess.ALLOWED)
+                calculateCostMultiplier(way.highwayType, way.surface, preferences) else null
+
+        private data class Degrees(val counts: IntArray, val order: IntArray)
+
+        /** Separate scope releases the temporary key-order map before allocating graph edges. */
+        private fun countDegrees(nodes: CompactLongMap<GeoPoint>, responseData: OverpassResponseData,
+                                 preferences: RoutePreferences): Degrees {
+            RouteMemoryBudget.check("liczniki krawędzi", nodes.slotCapacity * 4L)
+            val counts = IntArray(nodes.slotCapacity)
+            // Same capacity, keys and insertion order as the former adjacency HashMap.
+            val keyOrder = HashMap<Long, Unit>(nodes.size)
+            var segments = 0
+            for (way in responseData.ways) {
+                if (eligibleCost(way, preferences) == null) continue
+                for (i in 0 until way.nodeIds.size - 1) {
+                    if (segments++ and 1023 == 0) RouteMemoryBudget.check("liczenie krawędzi")
+                    val a = way.nodeIds[i]; val b = way.nodeIds[i + 1]
+                    val aSlot = nodes.slotOf(a); val bSlot = nodes.slotOf(b)
+                    if (aSlot < 0 || bSlot < 0) continue
+                    if (way.direction != WayDirection.REVERSE) { counts[aSlot]++; keyOrder.putIfAbsent(a, Unit) }
+                    if (way.direction != WayDirection.FORWARD) { counts[bSlot]++; keyOrder.putIfAbsent(b, Unit) }
+                }
+            }
+            val order = IntArray(keyOrder.size)
+            var index = 0
+            for (id in keyOrder.keys) order[index++] = nodes.slotOf(id)
+            return Degrees(counts, order)
+        }
+
+        private data class EdgeStorage(val order: IntArray, val lists: Array<List<OsmGraphEdge>?>)
+
+        /** Drop degree counters before edge objects are created. */
+        private fun allocateEdgeLists(nodes: CompactLongMap<GeoPoint>, responseData: OverpassResponseData,
+                                      preferences: RoutePreferences): EdgeStorage {
+            val degrees = countDegrees(nodes, responseData, preferences)
+            RouteMemoryBudget.check("listy krawędzi", nodes.slotCapacity * 8L + degrees.order.size * 40L)
+            val lists = arrayOfNulls<List<OsmGraphEdge>>(nodes.slotCapacity)
+            for (slot in degrees.order) lists[slot] = ArrayList<OsmGraphEdge>(degrees.counts[slot])
+            return EdgeStorage(degrees.order,lists)
+        }
+
+        private fun buildGraph(responseData: OverpassResponseData, preferences: RoutePreferences,
+                               consumeNodes: Boolean): OsmRoadGraph {
+            // Freeze BEFORE edges exist; owned sources can then release boxed IDs/map nodes.
+            val nodes = CompactLongMap(responseData.nodes)
+            if (consumeNodes && responseData.nodes is HashMap<*, *>) {
+                @Suppress("UNCHECKED_CAST")
+                (responseData.nodes as MutableMap<Long, GeoPoint>).clear()
+            }
+            val storage = allocateEdgeLists(nodes,responseData,preferences)
+            val lists = storage.lists
             val avgLat = if (nodes.isNotEmpty()) nodes.values.first().latitude else 50.0
             val cosAvgLat = cos(Math.toRadians(avgLat))
-
+            var segments = 0
             for (way in responseData.ways) {
-                if (way.motorcycleAccess != MotorcycleAccess.ALLOWED) continue
-                val costMult = calculateCostMultiplier(way.highwayType, way.surface, preferences)
-                    ?: continue
-
-                val nodeIds = way.nodeIds
-                for (i in 0 until nodeIds.size - 1) {
-                    val idA = nodeIds[i]
-                    val idB = nodeIds[i + 1]
-
-                    val pointA = nodes[idA] ?: continue
-                    val pointB = nodes[idB] ?: continue
-
-                    val distKm = fastFlatDistanceKm(pointA.latitude, pointA.longitude, pointB.latitude, pointB.longitude, cosAvgLat)
-
+                val costMult = eligibleCost(way, preferences) ?: continue
+                for (i in 0 until way.nodeIds.size - 1) {
+                    if (segments++ and 1023 == 0) RouteMemoryBudget.check("budowanie krawędzi grafu", 256 * 1024L)
+                    val a = way.nodeIds[i]; val b = way.nodeIds[i + 1]
+                    val pointA = nodes[a] ?: continue
+                    val pointB = nodes[b] ?: continue
+                    val distance = fastFlatDistanceKm(pointA.latitude, pointA.longitude, pointB.latitude, pointB.longitude, cosAvgLat)
                     if (way.direction != WayDirection.REVERSE) {
-                        val edgeAB = OsmGraphEdge(idA, idB, distKm, costMult, way.highwayType)
-                        adjMap.getOrPut(idA) { ArrayList(4) }.add(edgeAB)
+                        @Suppress("UNCHECKED_CAST")
+                        (lists[nodes.slotOf(a)] as MutableList<OsmGraphEdge>).add(OsmGraphEdge(a,b,distance,costMult,way.highwayType))
                     }
                     if (way.direction != WayDirection.FORWARD) {
-                        val edgeBA = OsmGraphEdge(idB, idA, distKm, costMult, way.highwayType)
-                        adjMap.getOrPut(idB) { ArrayList(4) }.add(edgeBA)
+                        @Suppress("UNCHECKED_CAST")
+                        (lists[nodes.slotOf(b)] as MutableList<OsmGraphEdge>).add(OsmGraphEdge(b,a,distance,costMult,way.highwayType))
                     }
                 }
             }
-
-            return OsmRoadGraph(nodes, adjMap)
+            return OsmRoadGraph(nodes, CompactAdjacency(nodes, storage.order, lists))
         }
 
         private fun fastFlatDistanceKm(

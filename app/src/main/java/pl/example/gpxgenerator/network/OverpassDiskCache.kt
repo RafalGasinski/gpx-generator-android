@@ -1,5 +1,6 @@
 package pl.example.gpxgenerator.network
 
+import pl.example.gpxgenerator.memory.RoutingMemoryException
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -54,6 +55,7 @@ internal class OverpassDiskCache(
                 val storedBounds = try {
                     OverpassCacheCodec.readBounds(file)
                 } catch (e: Exception) {
+                    if (e is RoutingMemoryException) throw e
                     errors++
                     detail = errorDescription(e)
                     continue
@@ -74,6 +76,7 @@ internal class OverpassDiskCache(
                 val cached = try {
                     OverpassCacheCodec.readCacheFile(file)
                 } catch (e: Exception) {
+                    if (e is RoutingMemoryException) throw e
                     errors++
                     detail = errorDescription(e)
                     continue
@@ -86,6 +89,7 @@ internal class OverpassDiskCache(
                 }
             }
         } catch (e: Exception) {
+            if (e is RoutingMemoryException) throw e
             errors++
             detail = errorDescription(e)
         }
@@ -128,6 +132,7 @@ internal class OverpassDiskCache(
             finally { cleanupMs += nowMs() - pruneStartedAt }
             CacheWriteStats(nowMs() - startedAt, cleanupMs, writeMs, target.length(), CacheWriteStatus.WRITTEN)
         } catch (e: Exception) {
+            if (e is RoutingMemoryException) throw e
             CacheWriteStats(nowMs() - startedAt, cleanupMs, writeMs, file?.length() ?: 0,
                 CacheWriteStatus.FAILED, errorDescription(e))
         }

@@ -1,5 +1,7 @@
 package pl.example.gpxgenerator.network
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
+import pl.example.gpxgenerator.memory.RoutingMemoryException
 import okhttp3.Call
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -55,6 +57,7 @@ internal class OverpassNetwork(
 
         val orderedEndpoints = endpoints.sortedBy { if (it.url == preferredEndpoint) 0 else 1 }
         for ((index, endpoint) in orderedEndpoints.withIndex()) {
+            RouteMemoryBudget.check("pobieranie HTTP")
             if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Przerwano pobieranie Overpass")
             if (!endpoint.supports(bounds)) continue
             if (endpoint.provider in rateLimitedProviders) continue
@@ -110,6 +113,7 @@ internal class OverpassNetwork(
                             }
                         }
                     } catch (e: Exception) {
+                        if (e is RoutingMemoryException) throw e
                         if (e is java.util.concurrent.CancellationException || Thread.currentThread().isInterrupted) throw e
                         // Preserve the HTTP status as the primary cause even for a broken gzip error page.
                         if (!response.isSuccessful) {
@@ -119,6 +123,7 @@ internal class OverpassNetwork(
                     }
                 }
             } catch (e: Exception) {
+                if (e is RoutingMemoryException) throw e
                 if (e is java.util.concurrent.CancellationException || Thread.currentThread().isInterrupted ||
                     (call.isCanceled() && e !is InterruptedIOException)) throw e
                 failure = when (e) {

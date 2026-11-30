@@ -4,6 +4,11 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
+import pl.example.gpxgenerator.ui.AppTheme
+import pl.example.gpxgenerator.ui.ThemeMode
+import pl.example.gpxgenerator.ui.ThemeSelector
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
@@ -25,6 +30,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.example.gpxgenerator.generator.RouteCandidate
+import pl.example.gpxgenerator.memory.RoutingMemoryException
+import pl.example.gpxgenerator.generator.LoopRoutePlanner
+import pl.example.gpxgenerator.ui.LoopRouteEditor
 import pl.example.gpxgenerator.generator.RouteCandidateGenerator
 import pl.example.gpxgenerator.gpx.GpxExporter
 import pl.example.gpxgenerator.location.GeocoderHelper
@@ -38,6 +46,9 @@ import pl.example.gpxgenerator.routing.RouteHandoffResult
 import pl.example.gpxgenerator.routing.RouteRequest
 import pl.example.gpxgenerator.routing.WebNavHelper
 import pl.example.gpxgenerator.ui.MapSelectionMode
+import pl.example.gpxgenerator.ui.RoutePointSelector
+import pl.example.gpxgenerator.ui.ViaPointsEditor
+import pl.example.gpxgenerator.ui.ViaMapPoint
 import pl.example.gpxgenerator.ui.OsmMapView
 import pl.example.gpxgenerator.ui.OfflineRoadSource
 import java.util.Locale
@@ -50,12 +61,16 @@ class MainActivity : ComponentActivity() {
         val generatorViewModel = ViewModelProvider(this)[GeneratorViewModel::class.java]
 
         setContent {
-            MaterialTheme {
+            AppTheme(applicationContext, onDarkThemeChanged = { dark ->
+                val barColor = if (dark) android.graphics.Color.rgb(20, 18, 24) else android.graphics.Color.rgb(255, 251, 254)
+                val style = if (dark) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, barColor)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }) { themeMode, onThemeModeChanged ->
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    GeneratorScreen(generatorViewModel)
+                    GeneratorScreen(generatorViewModel, themeMode, onThemeModeChanged)
                 }
             }
         }
@@ -77,7 +92,7 @@ private val PRESETS = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun GeneratorScreen(model: GeneratorViewModel) {
+private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onThemeModeChanged: (ThemeMode) -> Unit) {
     val context = LocalContext.current
     val applicationContext = context.applicationContext
     val scope = model.taskScope
@@ -127,6 +142,7 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .safeDrawingPadding()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -150,6 +166,8 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                 )
             }
         }
+
+        ThemeSelector(themeMode, onThemeModeChanged)
 
         // Status OsmAnd
         Card(
@@ -198,6 +216,8 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                 }
             }
         }
+
+        LoopRouteEditor(model)
 
         // Sekcja Wyszukiwarki Adresów i Miejsc
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -278,69 +298,71 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = endQuery,
-                        onValueChange = {
-                            endQuery = it
-                            endPoint = null
-                            resetCandidateState()
-                        },
-                        label = { Text("Punkt Meta (Adres / Miasto)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                        enabled = !isLoading
-                    )
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                isSearchingEnd = true
-                                val res = GeocoderHelper.findAddress(applicationContext, endQuery)
-                                endSearchResults = res
-                                isSearchingEnd = false
-                                if (res.isNotEmpty()) {
-                                    val top = res.first()
-                                    endPoint = top.point
-                                    endCoordText = String.format(Locale.US, "%.4f, %.4f", top.point.latitude, top.point.longitude)
-                                    resetCandidateState()
-                                } else {
-                                    Toast.makeText(applicationContext, "Nie znaleziono adresu dla: $endQuery", Toast.LENGTH_SHORT).show()
+                if (!model.loopMode.value) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = endQuery,
+                            onValueChange = {
+                                endQuery = it
+                                endPoint = null
+                                resetCandidateState()
+                            },
+                            label = { Text("Punkt Meta (Adres / Miasto)") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            enabled = !isLoading
+                        )
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    isSearchingEnd = true
+                                    val res = GeocoderHelper.findAddress(applicationContext, endQuery)
+                                    endSearchResults = res
+                                    isSearchingEnd = false
+                                    if (res.isNotEmpty()) {
+                                        val top = res.first()
+                                        endPoint = top.point
+                                        endCoordText = String.format(Locale.US, "%.4f, %.4f", top.point.latitude, top.point.longitude)
+                                        resetCandidateState()
+                                    } else {
+                                        Toast.makeText(applicationContext, "Nie znaleziono adresu dla: $endQuery", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
-                            }
-                        },
-                        enabled = !isLoading && !isSearchingEnd
-                    ) {
-                        Text(if (isSearchingEnd) "..." else "Szukaj")
+                            },
+                            enabled = !isLoading && !isSearchingEnd
+                        ) {
+                            Text(if (isSearchingEnd) "..." else "Szukaj")
+                        }
                     }
-                }
 
-                if (endSearchResults.isNotEmpty()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Text("Wybierz lokalizację Mety:", style = MaterialTheme.typography.labelSmall)
-                            endSearchResults.forEach { item ->
-                                Text(
-                                    text = "• ${item.displayName}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            endPoint = item.point
-                                            endCoordText = String.format(Locale.US, "%.4f, %.4f", item.point.latitude, item.point.longitude)
-                                            endQuery = item.displayName.split(",").firstOrNull() ?: item.displayName
-                                            endSearchResults = emptyList()
-                                            resetCandidateState()
-                                        }
-                                        .padding(vertical = 4.dp)
-                                )
+                    if (endSearchResults.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Text("Wybierz lokalizację Mety:", style = MaterialTheme.typography.labelSmall)
+                                endSearchResults.forEach { item ->
+                                    Text(
+                                        text = "• ${item.displayName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                endPoint = item.point
+                                                endCoordText = String.format(Locale.US, "%.4f, %.4f", item.point.latitude, item.point.longitude)
+                                                endQuery = item.displayName.split(",").firstOrNull() ?: item.displayName
+                                                endSearchResults = emptyList()
+                                                resetCandidateState()
+                                            }
+                                            .padding(vertical = 4.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -358,37 +380,25 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Interaktywna Mapa OSM",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilterChip(
-                            selected = mapSelectionMode == MapSelectionMode.SET_START,
-                            onClick = { mapSelectionMode = MapSelectionMode.SET_START },
-                            label = { Text("🟢 Klikaj: Start", fontSize = 11.sp) }
-                        )
-                        FilterChip(
-                            selected = mapSelectionMode == MapSelectionMode.SET_END,
-                            onClick = { mapSelectionMode = MapSelectionMode.SET_END },
-                            label = { Text("🔴 Klikaj: Meta", fontSize = 11.sp) }
-                        )
-                    }
-                }
+                Text("Mapa i punkty trasy", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                if (!model.loopMode.value) RoutePointSelector(model)
+                else Text("Dotknij mapy, aby ustawić Start i koniec pętli.")
 
                 OsmMapView(
                     startPoint = startPoint,
-                    endPoint = endPoint,
+                    endPoint = if (model.loopMode.value) null else endPoint,
                     routeCandidate = currentCandidate,
-                    selectionMode = mapSelectionMode,
+                    selectionMode = if (isLoading) MapSelectionMode.VIEW_ONLY else if (model.loopMode.value) MapSelectionMode.SET_START else mapSelectionMode,
+                    viaPoints = if (model.loopMode.value) currentCandidate?.viaPoints?.mapIndexed { index, point -> ViaMapPoint(-index.toLong() - 1, index + 1, point) }.orEmpty() else model.viaPoints.value.mapIndexedNotNull { index, via -> via.point?.let { ViaMapPoint(via.id, index + 1, it) } },
+                    selectedViaId = model.selectedViaId.value,
+                    onViaPointSet = { id, point -> model.setViaPoint(id, point) },
+                    onMarkerSelected = { mode, id ->
+                        if (mode == MapSelectionMode.SET_VIA && id != null) model.selectVia(id)
+                        else mapSelectionMode = mode
+                    },
                     onPointSelected = { clickedPt ->
                         resetCandidateState()
-                        if (mapSelectionMode == MapSelectionMode.SET_START) {
+                        if (model.loopMode.value || mapSelectionMode == MapSelectionMode.SET_START) {
                             startPoint = clickedPt
                             startCoordText = String.format(Locale.US, "%.4f, %.4f", clickedPt.latitude, clickedPt.longitude)
                             startQuery = "Punkt z mapy"
@@ -396,6 +406,8 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                             endPoint = clickedPt
                             endCoordText = String.format(Locale.US, "%.4f, %.4f", clickedPt.latitude, clickedPt.longitude)
                             endQuery = "Punkt z mapy"
+                        } else if (mapSelectionMode == MapSelectionMode.SET_VIA) {
+                            model.selectedViaId.value?.let { model.setViaPoint(it, clickedPt) }
                         }
                     },
                     onStartPointSet = { draggedPt ->
@@ -412,11 +424,8 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                     }
                 )
 
-                Text(
-                    text = "💡 Wskazówka: Przesuwaj zieloną (Start) i czerwoną (Meta) pinezkę bezpośrednio palcem po mapie!",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(if (model.loopMode.value) "S — Start i powrót · 1–2 — punkty pomocnicze" else "S — Start · 1–5 — punkty via · M — Meta", style = MaterialTheme.typography.bodySmall)
+                if (!model.loopMode.value) ViaPointsEditor(model)
             }
         }
 
@@ -456,7 +465,7 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        OutlinedTextField(
+                        if (!model.loopMode.value) OutlinedTextField(
                             value = endCoordText,
                             onValueChange = {
                                 endCoordText = it
@@ -483,6 +492,7 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                             PRESETS.forEach { preset ->
                                 SuggestionChip(
                                     onClick = {
+                                        model.clearViaPoints()
                                         resetCandidateState()
                                         startCoordText = preset.start
                                         endCoordText = preset.end
@@ -622,21 +632,30 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
 
                                 // 2. Rozstrzyganie punktu Meta
                                 var activeEnd = endPoint
-                                if (activeEnd == null) {
+                                if (!model.loopMode.value && activeEnd == null) {
                                     if (endQuery.isNotBlank() && !endQuery.startsWith("Punkt z mapy")) {
                                         activeEnd = GeocoderHelper.findAddress(applicationContext, endQuery).firstOrNull()?.point
                                     }
                                 }
-                                val finalEnd = activeEnd ?: parseGeoPoint(endCoordText)
-                                endPoint = finalEnd
+                                val finalEnd = if (model.loopMode.value) finalStart else activeEnd ?: parseGeoPoint(endCoordText)
+                                if (!model.loopMode.value) endPoint = finalEnd
+                                val vias = if (model.loopMode.value) emptyList() else model.viaPoints.value.mapIndexed { index, via ->
+                                    requireNotNull(via.point) { "Ustaw Via ${index + 1}: wybierz wynik wyszukiwania lub punkt na mapie." }
+                                }
+
+                                val loopPlan = if (model.loopMode.value) LoopRoutePlanner.plan(finalStart,
+                                    model.loopDistance.value.trim().replace(',', '.').toDoubleOrNull()
+                                        ?: throw IllegalArgumentException("Wpisz długość pętli w kilometrach."), model.loopBearing.value) else null
 
                                 val prefs = RoutePreferences(avoidHighways = true, allowGravel = allowGravel, profile = "motorcycle")
                                 requestDetails = "Start: ${finalStart.latitude}, ${finalStart.longitude}; " +
-                                    "meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}"
+                                    "via: $vias; meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}" +
+                                    (loopPlan?.let { "; pętla: ${it.targetKm} km; kierunek: ${it.bearing}°" } ?: "")
 
                                 val candidate = withContext(Dispatchers.IO) {
                                     RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
-                                        offlinePacks = if (model.useOfflineRoads.value) model.offlinePacks.value.map { it.file } else null
+                                        offlinePacks = if (model.useOfflineRoads.value) model.offlinePacks.value.map { it.file } else null,
+                                        viaPoints = vias, loopPlan = loopPlan
                                     ) { progressMsg ->
                                         scope.launch(Dispatchers.Main) {
                                             liveProgressText = progressMsg
@@ -644,6 +663,16 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                                     }
                                 }
 
+                                startPoint = candidate.start
+                                startCoordText = String.format(Locale.US, "%.6f, %.6f", candidate.start.latitude, candidate.start.longitude)
+                                if (!model.loopMode.value) {
+                                    endPoint = candidate.end
+                                    endCoordText = String.format(Locale.US, "%.6f, %.6f", candidate.end.latitude, candidate.end.longitude)
+                                    model.viaPoints.value = model.viaPoints.value.mapIndexed { index, input ->
+                                        input.copy(point = candidate.viaPoints[index], results = emptyList(),
+                                            isSearching = false, revision = input.revision + 1)
+                                    }
+                                }
                                 currentCandidate = candidate
                                 isError = false
                                 val sourceTag = if (candidate.offlineDiagnostics != null) "Paczki OSM offline"
@@ -653,11 +682,22 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                                     totalSec,
                                     candidate.estimatedDistanceKm
                                 )
+                                val maxAdjustment = (listOf(candidate.startSnapDistanceKm, candidate.endSnapDistanceKm) + candidate.viaSnapDistancesKm).maxOrNull() ?: 0.0
+                                if (maxAdjustment > 0.2) statusMessage = statusMessage +
+                                    "\nPinezki dopasowano do połączonych dróg. Największe przesunięcie: %.0f m.".format(maxAdjustment * 1000)
+                                if (candidate.loopTargetKm != null) {
+                                    val difference = (candidate.estimatedDistanceKm / candidate.loopTargetKm - 1) * 100
+                                    statusMessage = statusMessage + "\nPętla: cel %.1f km, różnica %+.0f%%. Powtarzane odcinki około %.0f%%.".format(
+                                        candidate.loopTargetKm, difference, (candidate.loopRepeatedFraction ?: 0.0) * 100)
+                                    if (kotlin.math.abs(difference) > 20) statusMessage = statusMessage +
+                                        "\nNie znaleziono wariantu bliskiego zadanej długości. Spróbuj innego kierunku lub dystansu."
+                                }
                             }.onFailure { err ->
                                 if (err is kotlinx.coroutines.CancellationException) throw err
                                 isError = true
                                 currentCandidate = null
-                                statusMessage = "Błąd trasowania [${err.javaClass.simpleName}]: ${err.message}\n$requestDetails"
+                                statusMessage = if (err is RoutingMemoryException) err.message
+                                    else "Błąd trasowania [${err.javaClass.simpleName}]: ${err.message}\n$requestDetails"
                             }
                             isLoading = false
                         }
@@ -666,7 +706,7 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                     enabled = !isClearingCache && !model.isImportingMap.value && model.roadSourceInitialized.value &&
                         (!model.useOfflineRoads.value || model.offlinePacks.value.isNotEmpty())
                 ) {
-                    Text("Wygeneruj trasę po drogach", fontSize = 16.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    Text(if (model.loopMode.value) "Wygeneruj pętlę" else "Wygeneruj trasę po drogach", fontSize = 16.sp, modifier = Modifier.padding(vertical = 4.dp))
                 }
 
                 OutlinedButton(
@@ -678,6 +718,8 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                         startCoordText = "49.9961, 20.0358"
                         endCoordText = "49.6892, 19.2058"
                         allowGravel = false
+                        model.clearViaPoints()
+                        model.loopMode.value = false
                         mapSelectionMode = MapSelectionMode.SET_START
                         resetCandidateState()
                         Toast.makeText(context, "Zresetowano punkty i trasę. Cache zachowany.", Toast.LENGTH_SHORT).show()
@@ -747,6 +789,11 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer
                     )
+                    if (candidate.viaPoints.isNotEmpty()) {
+                        Text("• Via po kolei: " + candidate.viaSnapDistancesKm.mapIndexed { index, distance ->
+                            "${index + 1}: %.0f m od pinezki".format(distance * 1000)
+                        }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                    }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
@@ -862,7 +909,7 @@ private fun GeneratorScreen(model: GeneratorViewModel) {
                                         val req = RouteRequest(
                                             start = candidate.start,
                                             end = candidate.end,
-                                            intermediates = emptyList(),
+                                            intermediates = candidate.viaPoints,
                                             profile = "motorcycle"
                                         )
                                         val res = OsmAndHelper.handoffRoute(context, req, uri)

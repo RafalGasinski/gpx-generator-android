@@ -21,25 +21,25 @@ object GpxExporter {
         val start = candidate.start
         val end = candidate.end
 
-        val wptXml = """
-  <wpt lat="${start.latitude}" lon="${start.longitude}">
-    <name>Start</name>
-    <sym>Flag, Green</sym>
+        val stops = listOf("Start" to start) + candidate.viaPoints.mapIndexed { index, point ->
+            "Via ${index + 1}" to point
+        } + ("Meta" to end)
+        val wptXml = stops.joinToString("\n") { (label, point) ->
+            val symbol = when (label) { "Start" -> "Flag, Green"; "Meta" -> "Flag, Red"; else -> "Flag, Blue" }
+            """
+  <wpt lat="${point.latitude}" lon="${point.longitude}">
+    <name>$label</name>
+    <sym>$symbol</sym>
   </wpt>
-  <wpt lat="${end.latitude}" lon="${end.longitude}">
-    <name>Meta</name>
-    <sym>Flag, Red</sym>
-  </wpt>
-        """.trimIndent()
-
-        val rteptXml = """
-    <rtept lat="${start.latitude}" lon="${start.longitude}">
-      <name>Start</name>
+            """.trimIndent()
+        }
+        val rteptXml = stops.joinToString("\n") { (label, point) ->
+            """
+    <rtept lat="${point.latitude}" lon="${point.longitude}">
+      <name>$label</name>
     </rtept>
-    <rtept lat="${end.latitude}" lon="${end.longitude}">
-      <name>Meta</name>
-    </rtept>
-        """.trimIndent()
+            """.trimIndent()
+        }
 
         val trkptXml = candidate.roadPoints.joinToString("\n") { p ->
             "      <trkpt lat=\"${p.latitude}\" lon=\"${p.longitude}\" />"

@@ -1,5 +1,12 @@
 package pl.example.gpxgenerator.ui
 
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.drawable.Drawable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -15,14 +22,12 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.TilesOverlay
 import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.model.GeoPoint
 
-enum class MapSelectionMode {
-    SET_START,
-    SET_END,
-    VIEW_ONLY
-}
+enum class MapSelectionMode { SET_START, SET_END, SET_VIA, VIEW_ONLY }
+data class ViaMapPoint(val id: Long, val number: Int, val point: GeoPoint)
 
 @Composable
 fun OsmMapView(
@@ -33,98 +38,113 @@ fun OsmMapView(
     onPointSelected: (GeoPoint) -> Unit,
     onStartPointSet: ((GeoPoint) -> Unit)? = null,
     onEndPointSet: ((GeoPoint) -> Unit)? = null,
-    modifier: Modifier = Modifier
-        .fillMaxWidth()
-        .height(280.dp)
-        .clipToBounds()
+    viaPoints: List<ViaMapPoint> = emptyList(),
+    selectedViaId: Long? = null,
+    onViaPointSet: (Long, GeoPoint) -> Unit = { _, _ -> },
+    onMarkerSelected: (MapSelectionMode, Long?) -> Unit = { _, _ -> },
+    modifier: Modifier = Modifier.fillMaxWidth().height(320.dp).clipToBounds()
 ) {
+    val darkTheme = LocalAppDarkTheme.current
     AndroidView(
         modifier = modifier,
         factory = { context ->
             Configuration.getInstance().userAgentValue = context.packageName
-
             MapView(context).apply {
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
-
                 controller.setZoom(7.5)
-                val centerPt = startPoint ?: GeoPoint(49.9961, 20.0358)
-                controller.setCenter(OsmGeoPoint(centerPt.latitude, centerPt.longitude))
+                val center = startPoint ?: GeoPoint(49.9961, 20.0358)
+                controller.setCenter(OsmGeoPoint(center.latitude, center.longitude))
             }
         },
-        update = { mapView ->
-            mapView.overlays.clear()
-
-            // 1. Rejestracja zdarzeń kliknięcia na mapie
-            val mapEventsReceiver = object : MapEventsReceiver {
+        update = { map ->
+            map.overlayManager.tilesOverlay.setColorFilter(if (darkTheme) TilesOverlay.INVERT_COLORS else null)
+            map.overlays.clear()
+            val editable = selectionMode != MapSelectionMode.VIEW_ONLY
+            map.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
                 override fun singleTapConfirmedHelper(p: OsmGeoPoint?): Boolean {
-                    if (p != null && selectionMode != MapSelectionMode.VIEW_ONLY) {
-                        onPointSelected(GeoPoint(p.latitude, p.longitude))
-                        return true
-                    }
-                    return false
+                    if (p == null || !editable) return false
+                    onPointSelected(GeoPoint(p.latitude, p.longitude))
+                    return true
                 }
-
                 override fun longPressHelper(p: OsmGeoPoint?): Boolean = false
-            }
-            mapView.overlays.add(MapEventsOverlay(mapEventsReceiver))
-
-            // 2. Rysowanie śladu wyznaczonej trasy (Polyline)
+            }))
             routeCandidate?.let { candidate ->
-                if (candidate.roadPoints.isNotEmpty()) {
-                    val polyline = Polyline(mapView).apply {
-                        outlinePaint.color = android.graphics.Color.RED
-                        outlinePaint.strokeWidth = 10f
-                        setPoints(candidate.roadPoints.map { OsmGeoPoint(it.latitude, it.longitude) })
+                if (candidate.roadPoints.isNotEmpty()) map.overlays.add(Polyline(map).apply {
+                    outlinePaint.color = if (darkTheme) Color.rgb(96, 165, 250) else Color.rgb(37, 99, 235)
+                    outlinePaint.strokeWidth = 8f
+                    setPoints(candidate.roadPoints.map { OsmGeoPoint(it.latitude, it.longitude) })
+                })
+            }
+            fun addMarker(point: GeoPoint, label: String, titleText: String, color: Int,
+                          mode: MapSelectionMode, id: Long? = null, changed: (GeoPoint) -> Unit) {
+                val markerEditable = editable && (id == null || id >= 0)
+                val selected = selectionMode == mode && (mode != MapSelectionMode.SET_VIA || selectedViaId == id)
+                map.overlays.add(Marker(map).apply {
+                    position = OsmGeoPoint(point.latitude, point.longitude)
+                    title = titleText
+                    icon = RoutePinDrawable(label, color, selected, darkTheme, map.resources.displayMetrics.density)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    isDraggable = markerEditable
+                    setOnMarkerClickListener { _, _ ->
+                        if (markerEditable) onMarkerSelected(mode, id)
+                        true
                     }
-                    mapView.overlays.add(polyline)
-                }
-            }
-
-            // 3. Znacznik Start (Przesuwalny palcem)
-            startPoint?.let { pt ->
-                val startMarker = Marker(mapView).apply {
-                    position = OsmGeoPoint(pt.latitude, pt.longitude)
-                    title = "Start (Przeciągnij palcem)"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    isDraggable = true
                     setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
                         override fun onMarkerDrag(marker: Marker?) {}
                         override fun onMarkerDragStart(marker: Marker?) {}
                         override fun onMarkerDragEnd(marker: Marker?) {
-                            marker?.position?.let { p ->
-                                val newPt = GeoPoint(p.latitude, p.longitude)
-                                onStartPointSet?.invoke(newPt) ?: onPointSelected(newPt)
+                            if (markerEditable) marker?.position?.let {
+                                changed(GeoPoint(it.latitude, it.longitude))
+                                onMarkerSelected(mode, id)
                             }
                         }
                     })
-                }
-                mapView.overlays.add(startMarker)
+                })
             }
-
-            // 4. Znacznik Meta (Przesuwalny palcem)
-            endPoint?.let { pt ->
-                val endMarker = Marker(mapView).apply {
-                    position = OsmGeoPoint(pt.latitude, pt.longitude)
-                    title = "Meta (Przeciągnij palcem)"
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                    isDraggable = true
-                    setOnMarkerDragListener(object : Marker.OnMarkerDragListener {
-                        override fun onMarkerDrag(marker: Marker?) {}
-                        override fun onMarkerDragStart(marker: Marker?) {}
-                        override fun onMarkerDragEnd(marker: Marker?) {
-                            marker?.position?.let { p ->
-                                val newPt = GeoPoint(p.latitude, p.longitude)
-                                onEndPointSet?.invoke(newPt) ?: onPointSelected(newPt)
-                            }
-                        }
-                    })
-                }
-                mapView.overlays.add(endMarker)
+            startPoint?.let { addMarker(it, "S", "Start", Color.rgb(21, 128, 61), MapSelectionMode.SET_START) {
+                point -> onStartPointSet?.invoke(point) ?: onPointSelected(point)
+            } }
+            viaPoints.forEach { via ->
+                addMarker(via.point, via.number.toString(), "Via ${via.number}", Color.rgb(180, 83, 9),
+                    MapSelectionMode.SET_VIA, via.id) { onViaPointSet(via.id, it) }
             }
-
-            mapView.invalidate()
+            endPoint?.let { addMarker(it, "M", "Meta", Color.rgb(185, 28, 28), MapSelectionMode.SET_END) {
+                point -> onEndPointSet?.invoke(point) ?: onPointSelected(point)
+            } }
+            map.invalidate()
         }
     )
+}
+
+/** Drawn pin with a readable number/letter; no bitmap assets or per-marker downloads. */
+private class RoutePinDrawable(private val label: String, private val color: Int,
+    private val selected: Boolean, private val darkTheme: Boolean, private val density: Float) : Drawable() {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun getIntrinsicWidth() = (40 * density).toInt()
+    override fun getIntrinsicHeight() = (50 * density).toInt()
+    override fun draw(canvas: Canvas) {
+        val saved = canvas.save()
+        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+        canvas.scale(bounds.width() / 40f, bounds.height() / 50f)
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        canvas.drawPath(Path().apply { moveTo(10f, 26f); lineTo(20f, 48f); lineTo(30f, 26f); close() }, paint)
+        canvas.drawCircle(20f, 20f, 17f, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = if (selected) 4f else 2f
+        paint.color = if (selected && !darkTheme) Color.rgb(15, 23, 42) else Color.WHITE
+        canvas.drawCircle(20f, 20f, 17f, paint)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        paint.textSize = 18f
+        paint.isFakeBoldText = true
+        paint.textAlign = Paint.Align.CENTER
+        canvas.drawText(label, 20f, 20f - (paint.ascent() + paint.descent()) / 2, paint)
+        canvas.restoreToCount(saved)
+    }
+    override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+    override fun setColorFilter(colorFilter: ColorFilter?) { paint.colorFilter = colorFilter }
+    @Deprecated("Deprecated in Android") override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }

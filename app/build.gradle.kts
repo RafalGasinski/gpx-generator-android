@@ -62,7 +62,7 @@ dependencies {
 
 // Keep real-data profiling opt-in; the normal unit suite stays small and network-independent.
 tasks.withType<Test>().configureEach {
-    if (name == "testDebugUnitTest") exclude("**/RoadMemoryProfile.class")
+    if (name == "testDebugUnitTest") exclude("**/RoadMemoryProfile.class", "**/LocalRoadRoutingCheck.class")
 }
 tasks.register<Test>("profileRoadMemory") {
     group = "verification"
@@ -76,6 +76,20 @@ tasks.register<Test>("profileRoadMemory") {
         .orElse(rootProject.file("paczki-testowe/beskidy-test.gpxroads").absolutePath).get())
     systemProperty("road.profile.output", rootProject.file(".artifacts/memory-profile").absolutePath)
     maxHeapSize = "512m"
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+}
+
+// Optional local-data regression check; no network, emulator or heap dumps.
+tasks.register<Test>("checkLocalRoadRouting") {
+    group = "verification"
+    val unit = tasks.named<Test>("testDebugUnitTest")
+    testClassesDirs = unit.get().testClassesDirs
+    classpath = unit.get().classpath
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    include("**/LocalRoadRoutingCheck.class")
+    systemProperty("road.check.pack", rootProject.file("paczki-testowe/beskidy-test.gpxroads").absolutePath)
+    maxHeapSize = providers.gradleProperty("roadCheckHeap").orElse("256m").get()
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
 }

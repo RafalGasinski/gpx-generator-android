@@ -1,5 +1,6 @@
 package pl.example.gpxgenerator.generator
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import android.content.Context
 import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.model.OsmRoadGraph
@@ -31,7 +32,11 @@ data class RouteCandidate(
     val startSnapDistanceKm: Double = 0.0,
     val endSnapDistanceKm: Double = 0.0,
     val overpassDiagnostics: OverpassDiagnostics? = null,
-    val offlineDiagnostics: RoadPackReadStats? = null
+    val offlineDiagnostics: RoadPackReadStats? = null,
+    val viaPoints: List<GeoPoint> = emptyList(),
+    val viaSnapDistancesKm: List<Double> = emptyList(),
+    val loopTargetKm: Double? = null,
+    val loopRepeatedFraction: Double? = null
 )
 
 object RouteCandidateGenerator {
@@ -42,46 +47,59 @@ object RouteCandidateGenerator {
         end: GeoPoint,
         preferences: RoutePreferences,
         offlinePacks: List<File>? = null,
+        viaPoints: List<GeoPoint> = emptyList(),
+        loopPlan: LoopRoutePlanner.Plan? = null,
         onProgress: (String) -> Unit = {}
-    ): RouteCandidate = HeapMonitor().use { memory ->
-        val t0 = System.nanoTime()
-        val prepared = prepareGraph(context, start, end, preferences, offlinePacks, memory, onProgress)
+    ): RouteCandidate = RouteMemoryBudget.run {
+        HeapMonitor().use { memory ->
+            val t0 = System.nanoTime()
+            require(viaPoints.size <= ViaRoutePlanner.MAX_VIA_POINTS) { "Maksymalnie ${ViaRoutePlanner.MAX_VIA_POINTS} punktów via." }
+            require(loopPlan == null || (loopPlan.start == start && viaPoints.isEmpty())) { "Pętla używa własnych punktów pomocniczych." }
+            val bounds = loopPlan?.bounds ?: RoadBounds.around(listOf(start) + viaPoints + end)
+            val prepared = prepareGraph(context, bounds, preferences, offlinePacks, memory, onProgress)
 
-        onProgress("🔍 Wyznaczanie optymalnej ścieżki A* po drogach bocznych...")
-        val roadRoute = RoadRoutePlanner.findPath(prepared.graph, start, end)
-        val pathResult = roadRoute.path
+            onProgress("🔍 Wyznaczanie optymalnej ścieżki A* po drogach bocznych...")
+            val loop = loopPlan?.let { LoopRoutePlanner.findPath(prepared.graph, it, onProgress) }
+            val roadRoute = loop?.route ?: ViaRoutePlanner.findPath(prepared.graph, start, end, viaPoints, adaptStops = true, onProgress = onProgress)
+            val pathResult = roadRoute.path
 
-        val t2 = System.nanoTime()
-        val heapUsage = memory.finish()
+            val t2 = System.nanoTime()
+            RouteMemoryBudget.check("przygotowanie wyniku na mapie", pathResult.pathPoints.size * 80L)
+            val heapUsage = memory.finish()
 
-        val fullRoadPoints = pathResult.pathPoints
-        val totalTime = (t2 - t0) / 1_000_000
-        val fetchTime = (prepared.dataFinishedNs - t0) / 1_000_000
-        val routerTime = (t2 - prepared.dataFinishedNs) / 1_000_000
+            val fullRoadPoints = pathResult.pathPoints
+            val totalTime = (t2 - t0) / 1_000_000
+            val fetchTime = (prepared.dataFinishedNs - t0) / 1_000_000
+            val routerTime = (t2 - prepared.dataFinishedNs) / 1_000_000
 
-        onProgress("✅ Sukces! Wyznaczono trasę w %.2f s.".format(totalTime / 1000.0))
+            onProgress("✅ Sukces! Wyznaczono trasę w %.2f s.".format(totalTime / 1000.0))
 
-        RouteCandidate(
-            start = fullRoadPoints.first(),
-            end = fullRoadPoints.last(),
-            roadPoints = fullRoadPoints,
-            preferences = preferences,
-            estimatedDistanceKm = pathResult.totalDistanceKm,
-            trackPointCount = fullRoadPoints.size,
-            fromCache = prepared.fromCache,
-            executionTimeMs = totalTime,
-            fetchTimeMs = fetchTime,
-            routerTimeMs = routerTime,
-            payloadSizeBytes = prepared.payloadSizeBytes,
-            heapUsage = heapUsage,
-            graphBuildTimeMs = prepared.graphBuildTimeMs,
-            snapTimeMs = roadRoute.snapTimeMs,
-            aStarTimeMs = roadRoute.aStarTimeMs,
-            startSnapDistanceKm = roadRoute.startSnapDistanceKm,
-            endSnapDistanceKm = roadRoute.endSnapDistanceKm,
-            overpassDiagnostics = prepared.overpassDiagnostics,
-            offlineDiagnostics = prepared.offlineDiagnostics
-        )
+            RouteCandidate(
+                start = fullRoadPoints.first(),
+                end = fullRoadPoints.last(),
+                roadPoints = fullRoadPoints,
+                preferences = preferences,
+                estimatedDistanceKm = pathResult.totalDistanceKm,
+                trackPointCount = fullRoadPoints.size,
+                fromCache = prepared.fromCache,
+                executionTimeMs = totalTime,
+                fetchTimeMs = fetchTime,
+                routerTimeMs = routerTime,
+                payloadSizeBytes = prepared.payloadSizeBytes,
+                heapUsage = heapUsage,
+                graphBuildTimeMs = prepared.graphBuildTimeMs,
+                snapTimeMs = roadRoute.snapTimeMs,
+                aStarTimeMs = roadRoute.aStarTimeMs,
+                startSnapDistanceKm = roadRoute.startSnapDistanceKm,
+                endSnapDistanceKm = roadRoute.endSnapDistanceKm,
+                overpassDiagnostics = prepared.overpassDiagnostics,
+                offlineDiagnostics = prepared.offlineDiagnostics,
+                viaPoints = roadRoute.viaPoints,
+                viaSnapDistancesKm = roadRoute.viaSnapDistancesKm,
+                loopTargetKm = loopPlan?.targetKm,
+                loopRepeatedFraction = loop?.repeatedFraction
+            )
+        }
     }
 
     private data class PreparedGraph(val graph: OsmRoadGraph, val fromCache: Boolean,
@@ -89,11 +107,12 @@ object RouteCandidateGenerator {
         val offlineDiagnostics: RoadPackReadStats?, val dataFinishedNs: Long, val graphBuildTimeMs: Long)
 
     /** Keep source way lists out of the routing stack once the graph has been constructed. */
-    private fun prepareGraph(context: Context, start: GeoPoint, end: GeoPoint,
+    private fun prepareGraph(context: Context, bounds: RoadBounds,
         preferences: RoutePreferences, offlinePacks: List<File>?, memory: HeapMonitor,
         onProgress: (String) -> Unit): PreparedGraph {
-        val offlineData = offlinePacks?.let { RoadPackReader.read(it, RoadBounds.around(start, end), onProgress) }
-        val roads = offlineData?.roads ?: OverpassClient.fetchRoadsInBoundingBox(context, start, end, onProgress)
+        RouteMemoryBudget.check("odczyt danych")
+        val offlineData = offlinePacks?.let { RoadPackReader.read(it, bounds, onProgress) }
+        val roads = offlineData?.roads ?: OverpassClient.fetchRoadsInBoundingBox(context, bounds, onProgress)
         val dataFinished = System.nanoTime()
         memory.sample()
         if (roads.ways.isEmpty()) {
@@ -101,7 +120,8 @@ object RouteCandidateGenerator {
         }
         onProgress("🏗️ Budowanie grafu dróg (${roads.nodes.size} węzłów, ${roads.ways.size} odcinków)...")
         val graphStarted = System.nanoTime()
-        val graph = OsmRoadGraph.build(roads, preferences)
+        RouteMemoryBudget.check("budowanie grafu")
+        val graph = OsmRoadGraph.buildOwned(roads, preferences)
         val graphFinished = System.nanoTime()
         memory.sample()
         return PreparedGraph(graph, roads.fromCache, roads.payloadSizeBytes, roads.diagnostics,

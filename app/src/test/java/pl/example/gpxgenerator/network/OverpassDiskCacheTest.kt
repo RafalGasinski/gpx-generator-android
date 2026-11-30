@@ -17,6 +17,19 @@ class OverpassDiskCacheTest {
         listOf(OsmWay(10, listOf(1, 2), "tertiary", "asphalt", WayDirection.REVERSE))
     )
 
+    @Test fun `memory refusal is not hidden as a corrupt cache miss`() {
+        val directory = temporaryFolder.newFolder()
+        val cache = OverpassDiskCache(directory)
+        cache.save(data,bounds)
+        val file = directory.listFiles()!!.single()
+        val original = file.readText()
+        assertThrows(pl.example.gpxgenerator.memory.RoutingMemoryException::class.java) {
+            pl.example.gpxgenerator.memory.RouteMemoryBudget.run(
+                pl.example.gpxgenerator.memory.MemoryBudget({0},64,0)) { cache.lookup(bounds) }
+        }
+        assertEquals(original,file.readText())
+    }
+
     @Test
     fun `missing cache reports a miss with no file reads`() {
         val result = OverpassDiskCache(File(temporaryFolder.root, "missing")).lookup(bounds)

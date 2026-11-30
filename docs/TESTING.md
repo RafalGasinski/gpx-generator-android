@@ -639,3 +639,274 @@ Weryfikacja narzędzia profilującego przeszła; 144 normalne testy JVM bez
 pominięć i APK debug także przeszły offline. Do porównania źródeł na telefonie
 potrzebna ta sama obecna wersja i te same pola przed/po/maksimum/limit,
 z oznaczeniem HTTP vs cache oraz resetem procesu między przebiegami.
+
+
+### Optymalizacja mapy węzłów grafu po commicie 112a7b2
+
+Użytkownik zacommitował bazę i upoważnił do dalszej optymalizacji.
+Pierwszy etap obejmuje tylko gotową mapę nodes w OsmRoadGraph.build.
+Po obliczeniu krawędzi mapę źródłową zastępuje CompactLongMap: LongArray kluczy,
+tablica referencji GeoPoint i IntArray indeksów w dokładnej kolejności iteracji
+źródła. Open addressing z occupancy <=75%, mieszanie wszystkich 64 bitów klucza,
+wartości nie-null. Obsługuje zero i pełny zakres Long bez sentinela w kluczach.
+Nie zachowuje wpisów HashMap/obiektów Long ani odwołania do źródłowej mapy.
+Punkty nadal są współdzielone. Nie zmieniono adjacency, krawędzi, kosztów,
+obszaru, filtrów, snapowania ani A*. Pierwsza szerokość dla kosztów i kolejność
+skanowania odcinków pozostają takie same. Dotyczy obu źródeł: HTTP/cache i paczek.
+
+8 nowych testów: pusta/jednoelementowa mapa, wszystkie skrajne Long, ID >2^53,
+kolejność/widoki/equality/hashCode, kopia po mutacji źródła, losowe trafienia
+oraz braki, kolizje Long.hashCode z drzewiastymi kubełkami, mostki get/contains
+z kluczami innego typu/null i użycie przez graf. 152 normalne testy przeszły,
+0 pominiętych; APK debug zbudowano offline. Profil jest osobnym taskiem.
+
+Dwa przebiegi referencyjne realnej paczki na JVM HotSpot 512 MiB: graf bez
+źródła 158,83 → 138,43 MiB żywych obiektów; oszczędność 20,40 MiB. Po trasie
+i GC 159,24 → 138,84 MiB. Jednocześnie konwersja wymaga starej i nowej mapy:
+graf+źródło 167,64 → 181,80 MiB, wzrost tymczasowego stanu 14,16 MiB.
+Nie należy pomijać tego kosztu przy ocenie maksimum na telefonie.
+Sampler w fazie routingu 235,21 → 232,27 MiB; znacznie mniejszy spadek niż
+żywego grafu. Wynik samplera obejmuje nieposprzątane obiekty i nie jest
+statystycznym benchmarkiem ani pomiarem ART. Czasy pojedynczych przebiegów
+JVM: odczyt 882,9 → 870,0 ms; graf 255,6 → 295,1 ms; router 634,0 → 698,0 ms.
+Nie deklarujemy przyspieszenia ani konkretnego spadku szczytu na Androidzie.
+
+Bez zmian 565 761 węzłów i 941 164 krawędzie. Dystans równy bitowo na obu
+przebiegach: 100,58715812394955 km, dokładne porównanie 4428 punktów GPX przeszło.
+Przejrzysty raport: paczki-testowe/porownanie-pamieci-mapa-wezlow.md;
+pełne raporty przed .artifacts/memory-profile-before-node-map/report.json
+oraz po .artifacts/memory-profile/report.json. Profiler dodaje timesMs z zegara
+monotonicznego poza zrzutami histogramów. Test telefonu nadal wymagany:
+ponowne uruchomienie procesu, te same pinezki/paczka/szuter, RAM i czasy.
+
+
+### Punkty via (maksymalnie 5)
+
+168 testów jednostkowych przechodzi offline. Nowe przypadki sprawdzają
+kolejność pięciu via, powtarzające się punkty, dopasowanie do wnętrza odcinka,
+drogi jednokierunkowe, rozłączny graf, zgodność trasy bez via, limit punktów,
+bbox obejmujący wszystkie punkty, współrzędne, kolejność punktów w GPX oraz
+stan edytora (obrót, zmiana kolejności, usuwanie i nieaktualne wyniki wyszukiwania).
+
+Dane i graf przygotowywane są raz dla obszaru obejmującego Start, wszystkie via
+i Metę. Kolejne odcinki korzystają z dotychczasowego routera i wspólnego grafu.
+Punkty wspólne są deduplikowane, a nieciągłość powoduje błąd zamiast prostej
+łączącej drogi. GPX zawiera via w wpt/rtept, przekazanie do OsmAnd również.
+Lokalna paczka musi obejmować obszar wszystkich punktów. Więcej via może
+zwiększyć obszar danych i czas routingu; dopasowanie wspólnego punktu jest
+obecnie wykonywane osobno dla obu odcinków.
+
+Do sprawdzenia na telefonie: pięć numerowanych pinezek, przeciąganie,
+wyszukiwanie, zmiana kolejności, usuwanie, obrót ekranu i otwieranie GPX
+w aplikacji docelowej. Nie uruchamiano emulatora ani testu UI na urządzeniu.
+
+
+### Pętle według kierunku i dystansu — pierwszy etap
+
+Tryb Pętla: start, 10–200 km, osiem kierunków. Plan obejmuje trzy trójkątne
+warianty (dwa punkty pomocnicze, promienie 0,8/1/1,2), przygotowuje wspólny
+bbox dla wszystkich prób i jeden graf dla paczek lub HTTP. Nie pobiera danych
+ponownie w czasie prób. Dotychczasowy router wyznacza trzy odcinki na próbę;
+maksymalnie dziewięć wyszukiwań. Punkty pomocnicze są dobierane spośród węzłów
+z wychodzącymi krawędziami, z ograniczeniem odległości od celu geometrycznego.
+
+Ocena łączy względny błąd dystansu i przybliżony udział powtarzanych odcinków
+(w obu kierunkach). Powtórzenia ponad 45% i błąd dystansu ponad 60% odrzucamy.
+Kończymy wcześniej przy błędzie do 15% i powtórzeniach do 10%. Wynik ponad
+20% od celu ma wyraźny komunikat. Nie gwarantujemy znalezienia pętli ani
+wykluczenia każdego powtórzenia; segmenty częściowo nakładające się po
+dopasowaniu do drogi mogą nie zostać rozpoznane jako ten sam segment.
+
+176 testów offline, w tym osiem nowych: kierunki i wspólny bbox, walidacja,
+zamknięcie trasy i pomijanie wyłączonych dróg, pętla jednokierunkowa,
+odrzucanie drzewa z powrotem tymi samymi drogami, pusty graf, udział
+powtarzanych odcinków i przerwanie. Test stanu obejmuje parametry pętli
+po odtworzeniu ekranu z zachowanym ViewModel.
+
+Na telefonie sprawdzić długości 20/50/100 km, różne kierunki, szuter,
+obrót i eksport GPX. Paczka musi obejmować cały bbox wszystkich prób.
+Nie wykonywano testów urządzenia ani połączeń z Overpass. Jakość na realnej
+sieci dróg wymaga oceny użytkownika. Czasy dopasowania i A* sumują udane
+próby; pełny czas routera obejmuje również pozostałą pracę i nieudane próby.
+
+
+### Tryb ciemny — 2026-11-29
+
+Kompilacja debug i 176 istniejących testów jednostkowych offline przeszły.
+Brak testu UI na urządzeniu. Do sprawdzenia: Systemowy/Jasny/Ciemny, zachowanie
+wyboru po restarcie i obrocie, zmiana motywu systemu w trybie Systemowy,
+kontrast pól/kart/wyników, mapa i numerowane pinezki oraz paski systemowe
+przy gestach i trzech przyciskach. Przełączenie podczas routingu powinno
+zachować aktywne zadanie i punkty. Filtr mapy lokalny, bez nowego źródła kafelków.
+
+
+### Dopasowanie miast i pętle ze Skawiny — poprawka
+
+181 normalnych testów offline. Pięć nowych regresji: wspólne dopasowanie via
+z odłączonego odcinka, limit 1 km i kierunki, silnie spójny cykl jednokierunkowy
+z odnogami, filtrowanie obu końców krawędzi oraz osobne ID o tych samych
+współrzędnych. Pierwotna trasa najpierw używa dotychczasowego dopasowania
+200 m; dopiero po błędzie uruchamia analizę silnej spójności i do trzech
+komponentów wspólnych dla wszystkich punktów w promieniu 1 km. Przesunięcie
+ponad 200 m ma komunikat. Pinezki pokazują wynikowe dopasowane współrzędne.
+Nie zmieniono A*, kategorii dróg ani zasad dostępu.
+
+Osobna komenda (nie w normalnej puli testów):
+
+```sh
+./gradlew :app:checkLocalRoadRouting --offline --max-workers=2
+```
+
+Korzysta tylko z paczki paczki-testowe/beskidy-test.gpxroads, bez internetu,
+emulatora i histogramów/żądań GC; JVM 512 MiB. Przybliżone centra, nie dokładne
+pinezki użytkownika: Skawina 49.974,19.828 i Wadowice 49.883,19.493, bez szutru.
+Trasa z rzeczywistym bbox żądania: 35,6433 km; przesunięcia około 16 i 648 m.
+Kraków → Via Skawina → Via Wadowice → Żywiec: 145,7185 km.
+
+Pętle na południe (osobny bbox żądania dla każdej długości, jeden graf na wszystkie próby danej pętli):
+
+| Cel | Wynik | Przybliżone powtórzenia |
+| --- | --- | --- |
+| 10 km | 10,6635 km | 40,3% |
+| 20 km | 17,7999 km | 10,3% |
+| 25 km | 20,1921 km | 14,5% |
+| 100 km | 109,5061 km | 4,0% |
+
+Pętle sprawdzają teraz pięć wariantów, również przesunięcia kąta, a punkty
+wybierają w tej samej silnie spójnej sieci co start. Błędy podają liczniki
+przyczyn odrzucenia. Brak gwarancji dobrych krótkich pętli: 10 km przechodzi
+obecny próg 45%, lecz jakość powrotów pozostaje ograniczona. Test na telefonie
+z dokładnymi pinezkami oraz ocena śladu nadal potrzebne.
+
+Pomiar telefonu użytkownika przed tą poprawką: 32 → 191 MB, maksimum 244 MB
+(przy wcześniej podanym limicie 256 MB), dane 6,5 s, graf 1,5 s, dopasowanie 2 s.
+Nie potwierdza spadku szczytu pamięci. Analiza komponentów ma dodatkowe tablice
+robocze; uruchamia się dla nieudanych tras i dla pętli. Pomiar RAM/czasów tej
+poprawki na ART pozostaje do wykonania. Dopasowanie obejmuje analizę komponentów
+i wybór punktów; A* obejmuje udane próby, pełny czas routera także nieudane.
+
+
+### Budżet pamięci — 2026-11-30
+
+193 testy offline, 12 nowych: rezerwa dla różnych limitów, przewidywana
+alokacja i granica budżetu, przepełnienie obliczeń, sprzątanie/nesting
+zakresów, wzrost hash table/kolejki, odmowa A*, propagacja przez via/pętle
+oraz brak ponowienia HTTP i brak ukrycia odmowy jako uszkodzonego cache.
+Testy używają sztucznego odczytu sterty; nie wywołują prawdziwego OOM.
+
+Budżet korzysta z Runtime.maxMemory, rezerwa limit/8 ograniczona do 16–32 MiB.
+Przy limicie 256 MiB odmawia po przekroczeniu 224 MiB zajętej sterty, a przed
+większą alokacją może odmówić wcześniej. Uwzględnia konserwatywne rozmiary
+tablic i kontroluje postęp odczytu/budowy/routingu. Nie polega na samplerze
+100 ms. RoutingMemoryException jest propagowany bez prób innych serwerów
+i alternatywnych tras; zasoby zamykają dotychczasowe use/finally.
+
+A*: start kolekcji po 1024 elementy pojemności, kontrole przed wzrostem;
+heurystyka/koszty niezmienione. Opt-in checkLocalRoadRouting potwierdził
+identyczne 4428 punktów referencyjnego GPX i dystans 100.58715812394955 km
+z aktywnym budżetem na JVM 512 MiB oraz zachowanie tras przez miasta i pętli.
+To nie pomiar Android ART ani dowód spadku maksimum 244 MiB z telefonu.
+
+Do sprawdzenia na telefonie: ta sama trasa/paczka/szuter po świeżym starcie
+i przy kolejnych generowaniach; przed/po/maksimum/limit oraz czasy.
+Możliwa kontrolowana odmowa dużego obszaru zamiast wyniku. Sprawdzić, czy
+po odmowie można wyznaczyć krótszą trasę i dalej korzystać z mapy.
+Ochrona nie daje gwarancji wobec każdej alokacji, pamięci natywnej/GPU
+ani presji całego systemu. Obejmuje generowanie; import/eksport i sam rendering
+pozostają poza zakresem. Obiekty czekające na naturalny GC mogą powodować
+konserwatywne odmowy. Brak System.gc i zwiększania limitu largeHeap.
+
+
+### Przelot przez automatyczne punkty pętli — 2026-11-30
+
+198 testów offline, w tym pięć nowych: przesunięcie punktów ze ślepych
+odnóg do rozjazdów z ponownym routingiem, zachowanie ręcznie wybranych
+celów na odnogach, usunięcie wieloodcinkowego cofania przy via, zachowanie
+prawdziwych serpentyn i odrzucenie pętli zapadającej się do startu.
+
+LoopThroughStops używa indeksów faktycznych połączeń odcinków (nie pierwszego
+wystąpienia współrzędnych w śladzie). Zmienia wyłącznie punkty automatyczne.
+Dystans i geometria po zmianie są ponownie liczone po grafie. Korekta jest
+ograniczona do jednego dodatkowego przebiegu na wariant (do 30 A* łącznie),
+bez kolejnego odczytu danych lub tworzenia grafu. Wariant wymagający kolejnego
+zawracania przy via jest odrzucany. Kontrole pamięci pozostają aktywne.
+
+Opt-in checkLocalRoadRouting sprawdza przelot każdego automatycznego punktu
+na lokalnej paczce, przybliżony start Skawina 49.974,19.828, S, bez szutru:
+
+| Cel | Wynik | Przybliżone powtórzenia |
+| --- | --- | --- |
+| 10 km | 13,2234 km | 0% |
+| 20 km | 14,9332 km | 2,0% |
+| 25 km | 14,9332 km | 2,0% |
+| 100 km | 100,9462 km | 0,1% |
+
+Ograniczenie: krótkie pętle po usunięciu dojazdów mogą odbiegać mocniej od
+celu; ostrzeżenie >20% zachowane. Nie gwarantujemy braku zawracania w każdej
+innej części trasy, jedynie nie przyjmujemy automatycznego punktu z wykrytym
+cofaniem przy połączeniu odcinków. Ręczne via Skawina/Wadowice i pełny
+referencyjny GPX (4428 punktów, identyczny dystans) nadal przechodzą.
+Brak testu UI na telefonie; ocena śladu i czasu na ART pozostaje do wykonania.
+
+
+### Pamięć, etap 2: usunięcie zbyt ostrej odmowy i mniejsze dane robocze
+
+Ta sekcja zastępuje produkcyjną politykę zapasu 32 MiB opisaną wcześniej.
+Aktualny Runtime.usedHeap zawiera obiekty oczekujące na GC, dlatego nie jest
+podstawą odmowy działających tras. W produkcji nie rezerwujemy sztywnego
+zapasu; odrzucamy jedynie deklarowane alokacje większe od całego limitu.
+Nie stanowi to gwarancji braku OOM. Jawnie wstrzyknięte budżety w testach
+zachowują ścisłe kontrole. Nie dodano System.gc ani largeHeap do aplikacji.
+
+203 normalne testy offline (w tym stany Long/kolizje/wzrost tablic, poprawa
+rodziców i kosztów, własność wejścia, widoki mapy sąsiedztwa oraz zgodność
+kolejności z dawnym HashMap). Dodatkowo test lokalnej paczki przeszedł
+z limitem JVM 256 MiB: domyślna trasa, dwa miasta, dwa ręczne via i pętle
+10/20/25/100 km. Referencyjny GPX: identyczne 4428 punktów i dystans
+100.58715812394955 km. Można zmienić limit testu -ProadCheckHeap=512m.
+
+Zmiany: wcześniejsze zamrożenie i zwolnienie prywatnej źródłowej mapy węzłów,
+współdzielony indeks sąsiedztwa, dokładne pojemności list krawędzi, dwa
+przebiegi buildera z osobnymi zakresami danych tymczasowych oraz jedna
+prymitywna tablica stanu A* zamiast trzech kolekcji z boxowaniem. Kolejka
+priorytetowa, koszty, kierunki, snapowanie i kolejność krawędzi bez zmiany.
+Publiczny build nie modyfikuje wejścia; internal buildOwned konsumuje
+wyłącznie prywatny HashMap z warstwy odczytu danych.
+
+Pomiar opt-in profileRoadMemory: osobne procesy HotSpot 512 MiB, histogramy
+żądały GC tylko w profilerze. Nie jest to pomiar Androida:
+
+| Etap | Przed (MiB) | Po (MiB) |
+| --- | ---: | ---: |
+| Graf i nadal utrzymywane źródło, żywe obiekty po GC | 181,92 | 125,25 |
+| Sam graf, żywe obiekty po GC | 138,47 | 112,25 |
+| Graf i wynik, żywe obiekty po GC | 138,89 | 112,66 |
+| Maksimum samplera tylko podczas routingu | 272,81 | 181,28 |
+
+Przed: .artifacts/memory-profile-before-stage2/report.json; po:
+.artifacts/memory-profile/report.json. Niezmienione 565761 węzłów,
+941164 krawędzie. Pojedynczy odczyt 849 → 876 ms, graf 264 → 520 ms
+(dwa przebiegi oszczędzają pamięć kosztem dodatkowej pracy), router 750 → 709 ms.
+Nie jest to statystyczny benchmark ani obietnica czasu na telefonie.
+
+Osobno checkLocalRoadRouting mierzy cały przebieg domyślny bez jawnego GC:
+odczyt + graf + routing + sprawdzenie XML referencyjnego GPX. Przy JVM 256 MiB
+maksimum samplera 100 ms wyniosło 239,51 MiB. Obejmuje śmieci przed GC,
+nie jest porównywalne z powyższym pomiarem samego routingu po histogramach
+ani z 244 MB telefonu. Niższy żywy zestaw danych nie oznacza proporcjonalnego
+spadku zajętej sterty w każdym przebiegu. Telefon nadal wymaga porównania
+przed/po/maksimum/limit i czasów na tej samej trasie oraz przy powtórzeniach.
+
+
+Pomiary użytkownika na telefonie po etapie 2:
+
+| Próba | Przed | Po | Maksimum | Czas łączny |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 6 MB | 157 MB | 193 MB | 20 s |
+| 2 | 6 MB | 156 MB | 183 MB | 14 s |
+
+Wcześniejszy limit 256 MB daje zapas 63–73 MB. W porównaniu ze zgłoszonym
+wcześniej maksimum 244 MB obserwowany spadek wynosi 51–61 MB. Baza procesu
+wcześniej wynosiła 32 MB, teraz 6 MB; to nie kontrolowany benchmark i nie
+dowodzi, że cała różnica wynika z optymalizacji. Brak rozbicia faz czasowych
+i potwierdzenia trybu cache/szutru oraz identyczności pinezek.

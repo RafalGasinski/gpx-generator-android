@@ -1,5 +1,6 @@
 package pl.example.gpxgenerator.network
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonWriter
 import com.google.gson.stream.JsonToken
@@ -53,6 +54,7 @@ internal object OverpassCacheCodec {
     }
 
     fun readCacheFile(file: File): CachedRoadData? {
+        RouteMemoryBudget.check("odczyt cache")
         FileReader(file).use { fileReader ->
             JsonReader(fileReader).use { reader ->
                 var minLat = 0.0
@@ -93,6 +95,7 @@ internal object OverpassCacheCodec {
                                     }
                                 }
                                 reader.endObject()
+                                if (tempNodes.size and 1023 == 0) RouteMemoryBudget.check("węzły cache", 256 * 1024L)
                                 tempNodes[id] = GeoPoint(lat, lon)
                             }
                             reader.endArray()
@@ -108,6 +111,7 @@ internal object OverpassCacheCodec {
                                 var surface: String? = null
                                 var direction: WayDirection? = null
                                 var motorcycleAccess: MotorcycleAccess? = null
+                                if (waysList.size and 255 == 0) RouteMemoryBudget.check("drogi cache", 256 * 1024L)
                                 val nodeIds = ArrayList<Long>()
 
                                 while (reader.hasNext()) {
@@ -134,6 +138,7 @@ internal object OverpassCacheCodec {
                                         "nodes" -> {
                                             reader.beginArray()
                                             while (reader.hasNext()) {
+                                                if (nodeIds.size and 1023 == 0) RouteMemoryBudget.check("geometria cache", 64 * 1024L)
                                                 nodeIds.add(reader.nextLong())
                                             }
                                             reader.endArray()

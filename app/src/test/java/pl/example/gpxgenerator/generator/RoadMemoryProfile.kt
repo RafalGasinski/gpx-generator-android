@@ -18,6 +18,7 @@ class RoadMemoryProfile {
         val usedHeapBytes: Long, val classBytes: Map<String, Long>, val classCounts: Map<String, Long>)
     private val output = File(requireNotNull(System.getProperty("road.profile.output"))).apply { mkdirs() }
     private val snapshots = ArrayList<Snapshot>()
+    private val timesMs = linkedMapOf<String, Double>()
 
     @Test fun profileDefaultRoute() {
         val pack = File(requireNotNull(System.getProperty("road.profile.pack")))
@@ -31,7 +32,9 @@ class RoadMemoryProfile {
             roots = graph
             snapshot("graph_only")
             val (route, heap) = HeapMonitor().use { monitor ->
+                val started = System.nanoTime()
                 val route = RoadRoutePlanner.findPath(graph, start, end)
+                timesMs["route"] = (System.nanoTime() - started) / 1e6
                 route to monitor.finish()
             }
             roots = listOf(graph, route)
@@ -42,7 +45,7 @@ class RoadMemoryProfile {
             val report = linkedMapOf<String, Any>(
                 "environment" to "Local HotSpot JVM, 512 MiB heap; not Android. Histograms force GC only in this profiler.",
                 "pack" to pack.canonicalPath, "snapshots" to snapshots,
-                "routingObservedHeap" to heap, "distanceKm" to route.path.totalDistanceKm,
+                "routingObservedHeap" to heap, "timesMs" to timesMs, "distanceKm" to route.path.totalDistanceKm,
                 "trackPoints" to route.path.pathPoints.size, "verifiedOriginalGpx" to (original != null),
                 "nodes" to graph.nodes.size, "edges" to graph.adjacency.values.sumOf { it.size })
             output.resolve("report.json").writeText(GsonBuilder().setPrettyPrinting().create().toJson(report))
@@ -52,10 +55,14 @@ class RoadMemoryProfile {
     }
 
     private fun prepareGraph(pack: File, start: GeoPoint, end: GeoPoint): OsmRoadGraph {
+        val readStarted = System.nanoTime()
         val data = RoadPackReader.read(listOf(pack), RoadBounds.around(start, end))
+        timesMs["read"] = (System.nanoTime() - readStarted) / 1e6
         roots = data
         snapshot("source_data")
-        val graph = OsmRoadGraph.build(data.roads, RoutePreferences(allowGravel = false))
+        val graphStarted = System.nanoTime()
+        val graph = OsmRoadGraph.buildOwned(data.roads, RoutePreferences(allowGravel = false))
+        timesMs["graph"] = (System.nanoTime() - graphStarted) / 1e6
         roots = listOf(data, graph)
         snapshot("graph_with_source")
         return graph

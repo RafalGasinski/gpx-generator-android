@@ -19,6 +19,23 @@ import java.util.zip.GZIPOutputStream
 
 /** Responses are supplied by an interceptor; no sockets, servers, internet or sleeps. */
 class OverpassNetworkTest {
+    @Test fun `memory refusal during parsing aborts without trying next provider`() {
+        var requests = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("test").body(String(json).toResponseBody()).build()
+        }.build()
+        val mib = pl.example.gpxgenerator.memory.MemoryBudget.MIB
+        val budget = pl.example.gpxgenerator.memory.MemoryBudget({ if (requests > 0) 3*mib else 0 },2*mib,0)
+        assertThrows(pl.example.gpxgenerator.memory.RoutingMemoryException::class.java) {
+            pl.example.gpxgenerator.memory.RouteMemoryBudget.run(budget) {
+                OverpassNetwork(callFactory = client,endpoints = endpoints).fetch(bounds)
+            }
+        }
+        assertEquals(1,requests)
+    }
+
     @Test
     fun `optional ch endpoint sends key only to ch and retains public fallback`() {
         val configured = OverpassNetwork.endpointsForTesting("test-key")

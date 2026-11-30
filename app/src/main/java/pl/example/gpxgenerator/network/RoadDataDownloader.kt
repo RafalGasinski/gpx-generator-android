@@ -1,5 +1,6 @@
 package pl.example.gpxgenerator.network
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import pl.example.gpxgenerator.model.GeoPoint
 import java.io.InterruptedIOException
 
@@ -92,9 +93,12 @@ internal class RoadDataDownloader(
                 downloaded++
                 fetched
             }
+            RouteMemoryBudget.check("łączenie danych dróg", data.nodes.size * 48L + data.ways.size * 48L)
             val mergeStartedAt = nowMs()
             // Network data supersedes overlapping old cache. A later cache fragment never overwrites fresh data.
+            var merged = 0
             for ((id, point) in data.nodes) {
+                if (merged++ and 1023 == 0) RouteMemoryBudget.check("łączenie danych dróg", 256 * 1024L)
                 val previous = if (fromCache) nodes.putIfAbsent(id, point) else nodes.put(id, point)
                 if (previous != null) duplicateNodes++
             }

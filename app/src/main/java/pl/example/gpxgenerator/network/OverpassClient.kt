@@ -15,8 +15,10 @@ object OverpassClient {
         start: GeoPoint,
         end: GeoPoint,
         onProgress: (String) -> Unit = {}
-    ): OverpassResponseData {
-        val bounds = RoadBounds.around(start, end)
+    ): OverpassResponseData = fetchRoadsInBoundingBox(context, RoadBounds.around(start, end), onProgress)
+
+    fun fetchRoadsInBoundingBox(context: Context, bounds: RoadBounds,
+        onProgress: (String) -> Unit = {}): OverpassResponseData {
         val downloader = RoadDataDownloader(network,
             partCache = OverpassCacheManager.partCache(context),
             legacyCache = OverpassCacheManager.legacyCache(context))

@@ -18,13 +18,17 @@ data class RoadBounds(val minLat: Double, val minLon: Double, val maxLat: Double
         "bbox=(%.5f,%.5f,%.5f,%.5f), około %.0f km²", minLat, minLon, maxLat, maxLon, approximateAreaKm2)
 
     companion object {
-        fun around(start: GeoPoint, end: GeoPoint): RoadBounds {
-            val latMargin = max(0.03, abs(start.latitude - end.latitude) * 0.12)
-            val lonMargin = max(0.03, abs(start.longitude - end.longitude) * 0.12)
-            return RoadBounds(min(start.latitude, end.latitude) - latMargin,
-                min(start.longitude, end.longitude) - lonMargin,
-                max(start.latitude, end.latitude) + latMargin,
-                max(start.longitude, end.longitude) + lonMargin)
+        fun around(start: GeoPoint, end: GeoPoint): RoadBounds = around(listOf(start, end))
+
+        fun around(points: List<GeoPoint>): RoadBounds {
+            require(points.size >= 2) { "Trasa wymaga co najmniej dwóch punktów." }
+            require(points.all { it.latitude.isFinite() && it.longitude.isFinite() &&
+                it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }) { "Nieprawidłowe współrzędne trasy." }
+            val south = points.minOf { it.latitude }; val north = points.maxOf { it.latitude }
+            val west = points.minOf { it.longitude }; val east = points.maxOf { it.longitude }
+            val latMargin = max(0.03, (north - south) * 0.12)
+            val lonMargin = max(0.03, (east - west) * 0.12)
+            return RoadBounds(south - latMargin, west - lonMargin, north + latMargin, east + lonMargin)
         }
     }
 }

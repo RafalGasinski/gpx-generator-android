@@ -1,8 +1,10 @@
 package pl.example.gpxgenerator.generator
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.model.OsmRoadGraph
 import pl.example.gpxgenerator.model.OsmGraphEdge
+import pl.example.gpxgenerator.memory.QueueGrowthGuard
 import java.util.PriorityQueue
 import kotlin.math.cos
 import kotlin.math.sqrt
@@ -34,45 +36,45 @@ object AStarRouter {
         val targetLat = targetPoint.latitude
         val targetLon = targetPoint.longitude
 
-        val gScore = HashMap<Long, Double>(graph.nodes.size / 2)
-        val cameFrom = HashMap<Long, OsmGraphEdge>(graph.nodes.size / 2)
-        val closedSet = HashSet<Long>(graph.nodes.size / 2)
+        RouteMemoryBudget.check("A*", 64 * 1024L)
+        val queueGrowth = QueueGrowthGuard("kolejka A*")
+        val state = RoutingState()
 
         val openSet = PriorityQueue<NodeScore>()
 
-        gScore[startNodeId] = 0.0
+        state.start(startNodeId)
         val initialH = fastFlatDistanceKm(startPoint.latitude, startPoint.longitude, targetLat, targetLon, cosAvgLat)
         openSet.add(NodeScore(startNodeId, initialH))
 
+        var iterations = 0
         while (openSet.isNotEmpty()) {
+            if (iterations++ and 255 == 0) RouteMemoryBudget.check("wyszukiwanie A*", 64 * 1024L)
             val current = openSet.poll() ?: break
             val currNodeId = current.nodeId
 
             if (currNodeId == endNodeId) {
-                return reconstructPath(graph, cameFrom, endNodeId, extraNodes)
+                return reconstructPath(graph, state, endNodeId, extraNodes)
             }
 
-            if (!closedSet.add(currNodeId)) {
-                continue
-            }
-
-            val currentG = gScore[currNodeId] ?: continue
+            if (state.isClosed(currNodeId)) continue
+            state.close(currNodeId)
+            val currentG = state.cost(currNodeId)
 
             val baseEdges = graph.adjacency[currNodeId].orEmpty()
             val edges = extraEdges[currNodeId]?.let { baseEdges + it } ?: baseEdges
             for (edge in edges) {
                 val neighborId = edge.toNodeId
-                if (neighborId in closedSet) continue
+                if (state.isClosed(neighborId)) continue
 
                 val tentativeG = currentG + edge.weightedCost
 
-                if (tentativeG < (gScore[neighborId] ?: Double.MAX_VALUE)) {
-                    cameFrom[neighborId] = edge
-                    gScore[neighborId] = tentativeG
+                if (tentativeG < state.cost(neighborId)) {
+                    state.improve(neighborId,tentativeG,edge.fromNodeId,edge.distanceKm)
 
                     val neighborPoint = extraNodes[neighborId] ?: graph.nodes[neighborId]
                     if (neighborPoint != null) {
                         val h = fastFlatDistanceKm(neighborPoint.latitude, neighborPoint.longitude, targetLat, targetLon, cosAvgLat)
+                        queueGrowth.beforeInsert(openSet.size)
                         openSet.add(NodeScore(neighborId, tentativeG + h))
                     }
                 }
@@ -84,26 +86,22 @@ object AStarRouter {
 
     private fun reconstructPath(
         graph: OsmRoadGraph,
-        cameFrom: Map<Long, OsmGraphEdge>,
+        state: RoutingState,
         endNodeId: Long,
         extraNodes: Map<Long, GeoPoint>
     ): AStarResult {
-        val pathNodeIds = mutableListOf<Long>()
-        var curr: Long? = endNodeId
+        val points = ArrayList<GeoPoint>()
+        var curr = endNodeId
         var totalDistKm = 0.0
-
-        while (curr != null) {
-            pathNodeIds.add(curr)
-            val edge = cameFrom[curr]
-            totalDistKm += edge?.distanceKm ?: 0.0
-            curr = edge?.fromNodeId
+        while (true) {
+            if (points.size and 1023 == 0) RouteMemoryBudget.check("odtwarzanie trasy",64 * 1024L)
+            (extraNodes[curr] ?: graph.nodes[curr])?.let { points.add(it) }
+            totalDistKm += state.distance(curr)
+            if (!state.hasParent(curr)) break
+            curr = state.parent(curr)
         }
-
-        pathNodeIds.reverse()
-
-        val points = pathNodeIds.mapNotNull { extraNodes[it] ?: graph.nodes[it] }
-
-        return AStarResult(points, totalDistKm)
+        points.reverse()
+        return AStarResult(points,totalDistKm)
     }
 
     private fun fastFlatDistanceKm(

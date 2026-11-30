@@ -1,5 +1,6 @@
 package pl.example.gpxgenerator.generator
 
+import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.model.OsmGraphEdge
 import pl.example.gpxgenerator.model.OsmRoadGraph
@@ -18,10 +19,11 @@ data class RoadRouteResult(
 object RoadRoutePlanner {
     const val MAX_SNAP_DISTANCE_KM = 0.2
 
-    fun findPath(graph: OsmRoadGraph, start: GeoPoint, end: GeoPoint): RoadRouteResult {
+    fun findPath(graph: OsmRoadGraph, start: GeoPoint, end: GeoPoint,
+                 maxSnapKm: Double = MAX_SNAP_DISTANCE_KM, allowedNode: ((Long) -> Boolean)? = null): RoadRouteResult {
         val snapStarted = System.nanoTime()
-        val startSnap = snap(graph, start, "Start")
-        val endSnap = snap(graph, end, "Meta")
+        val startSnap = snap(graph, start, "Start", maxSnapKm, allowedNode)
+        val endSnap = snap(graph, end, "Meta", maxSnapKm, allowedNode)
         val extraNodes = mutableMapOf<Long, GeoPoint>()
         val extraEdges = mutableMapOf<Long, MutableList<OsmGraphEdge>>()
 
@@ -89,15 +91,24 @@ object RoadRoutePlanner {
         val distanceKm: Double
     )
 
-    private fun snap(graph: OsmRoadGraph, target: GeoPoint, label: String): RoadSnap {
+    internal fun snapPoint(graph: OsmRoadGraph, target: GeoPoint, maxKm: Double,
+                           allowedNode: (Long) -> Boolean): GeoPoint =
+        snap(graph, target, "Punkt", maxKm, allowedNode).point
+
+    private fun snap(graph: OsmRoadGraph, target: GeoPoint, label: String,
+                     maxKm: Double = MAX_SNAP_DISTANCE_KM, allowedNode: ((Long) -> Boolean)? = null): RoadSnap {
         var closestEdge: OsmGraphEdge? = null
         var closestPoint: GeoPoint? = null
         var closestFraction = 0.0
         var closestDistanceSquared = Double.POSITIVE_INFINITY
         val cosLat = cos(Math.toRadians(target.latitude))
 
-        for (edges in graph.adjacency.values) {
+        var checkedNodes = 0
+        for ((id, edges) in graph.adjacency) {
+            if (checkedNodes++ and 1023 == 0) RouteMemoryBudget.check("dopasowanie punktów")
+            if (allowedNode != null && !allowedNode(id)) continue
             for (edge in edges) {
+                if (allowedNode != null && !allowedNode(edge.toNodeId)) continue
                 val a = graph.nodes[edge.fromNodeId] ?: continue
                 val b = graph.nodes[edge.toNodeId] ?: continue
                 val dx = (b.longitude - a.longitude) * cosLat
@@ -128,8 +139,8 @@ object RoadRoutePlanner {
         val edge = closestEdge ?: throw IOException("$label: brak dróg do dopasowania punktu.")
         val point = requireNotNull(closestPoint)
         val closestDistanceKm = target.distanceTo(point)
-        if (closestDistanceKm > MAX_SNAP_DISTANCE_KM) {
-            throw IOException("$label: brak drogi w promieniu 200 m. Przesuń pinezkę bliżej drogi.")
+        if (closestDistanceKm > maxKm) {
+            throw IOException("$label: brak drogi w promieniu ${(maxKm * 1000).toInt()} m. Przesuń pinezkę bliżej drogi.")
         }
         val reverse = graph.adjacency[edge.toNodeId]?.firstOrNull { it.toNodeId == edge.fromNodeId }
         return RoadSnap(edge, reverse, closestFraction, point, closestDistanceKm)
