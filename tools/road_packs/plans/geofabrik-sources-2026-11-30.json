@@ -1,0 +1,195 @@
+{
+  "snapshotDate": "2026-11-30",
+  "bounds": [
+    48,
+    12,
+    56,
+    26
+  ],
+  "sources": [
+    {
+      "id": "poland",
+      "url": "https://download.geofabrik.de/europe/poland/poland-261130.osm.pbf",
+      "bytes": 2125053097,
+      "status": 200,
+      "md5": "71c9c8c03cf64629b9afa1108290362c",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "niederbayern",
+      "url": "https://download.geofabrik.de/europe/germany/bayern/niederbayern/niederbayern-261130.osm.pbf",
+      "bytes": 95731240,
+      "status": 200,
+      "md5": "089e02acc54a93e93516236c0d70f3c1",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "oberbayern",
+      "url": "https://download.geofabrik.de/europe/germany/bayern/oberbayern/oberbayern-261130.osm.pbf",
+      "bytes": 261072481,
+      "status": 200,
+      "md5": "f4fb1a72bba84bf342b0c09e89c79865",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "oberfranken",
+      "url": "https://download.geofabrik.de/europe/germany/bayern/oberfranken/oberfranken-261130.osm.pbf",
+      "bytes": 94968319,
+      "status": 200,
+      "md5": "6f2169cd9ac4f89b442452109143b7a9",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "oberpfalz",
+      "url": "https://download.geofabrik.de/europe/germany/bayern/oberpfalz/oberpfalz-261130.osm.pbf",
+      "bytes": 85866931,
+      "status": 200,
+      "md5": "f21109ac52eb6339829645d5c9b6761b",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "berlin",
+      "url": "https://download.geofabrik.de/europe/germany/berlin/berlin-261130.osm.pbf",
+      "bytes": 100363784,
+      "status": 200,
+      "md5": "02cc42385ea35ba30cec4e5dc040174b",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "brandenburg",
+      "url": "https://download.geofabrik.de/europe/germany/brandenburg/brandenburg-261130.osm.pbf",
+      "bytes": 298029851,
+      "status": 200,
+      "md5": "a26e43573790dae21db2560c9783f88b",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "mecklenburg-vorpommern",
+      "url": "https://download.geofabrik.de/europe/germany/mecklenburg-vorpommern/mecklenburg-vorpommern-261130.osm.pbf",
+      "bytes": 129047423,
+      "status": 200,
+      "md5": "2fde0570400afd1386e849f23efab819",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "sachsen",
+      "url": "https://download.geofabrik.de/europe/germany/sachsen/sachsen-261130.osm.pbf",
+      "bytes": 270480092,
+      "status": 200,
+      "md5": "50adf7a5866c333a9fc4b7867776befa",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "sachsen-anhalt",
+      "url": "https://download.geofabrik.de/europe/germany/sachsen-anhalt/sachsen-anhalt-261130.osm.pbf",
+      "bytes": 178084771,
+      "status": 200,
+      "md5": "5da30f6d93a347d67d457f7e14dd56bf",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "thueringen",
+      "url": "https://download.geofabrik.de/europe/germany/thueringen/thueringen-261130.osm.pbf",
+      "bytes": 160749158,
+      "status": 200,
+      "md5": "4d04311abe259462a214cfb7171a1d5c",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "czech-republic",
+      "url": "https://download.geofabrik.de/europe/czech-republic/czech-republic-261130.osm.pbf",
+      "bytes": 954637368,
+      "status": 200,
+      "md5": "9fe885c38fea19f01ee8391e080ebac6",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "slovakia",
+      "url": "https://download.geofabrik.de/europe/slovakia/slovakia-261130.osm.pbf",
+      "bytes": 349566471,
+      "status": 200,
+      "md5": "9b062e5c2ff3aeb91b9c108a1e4c4267",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "austria",
+      "url": "https://download.geofabrik.de/europe/austria/austria-261130.osm.pbf",
+      "bytes": 816917266,
+      "status": 200,
+      "md5": "1724a079695daeb169bbfdffdb5bd2cd",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "hungary",
+      "url": "https://download.geofabrik.de/europe/hungary/hungary-261130.osm.pbf",
+      "bytes": 331710772,
+      "status": 200,
+      "md5": "02cd66033b5275c42cff2c911abf0f24",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "romania",
+      "url": "https://download.geofabrik.de/europe/romania/romania-261130.osm.pbf",
+      "bytes": 334484956,
+      "status": 200,
+      "md5": "5d54b1ff8eb4fb57901ca994c4ac9d9a",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "ukraine",
+      "url": "https://download.geofabrik.de/europe/ukraine/ukraine-261130.osm.pbf",
+      "bytes": 886216873,
+      "status": 200,
+      "md5": "a688d4f930e342c139d371b2993f94a9",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "belarus",
+      "url": "https://download.geofabrik.de/europe/belarus/belarus-261130.osm.pbf",
+      "bytes": 352967445,
+      "status": 200,
+      "md5": "e2ebf02ddf663a689de82dbb12b1d04d",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "lithuania",
+      "url": "https://download.geofabrik.de/europe/lithuania/lithuania-261130.osm.pbf",
+      "bytes": 224608423,
+      "status": 200,
+      "md5": "680ec95e3c70114384440a60ea625245",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "latvia",
+      "url": "https://download.geofabrik.de/europe/latvia/latvia-261130.osm.pbf",
+      "bytes": 141966184,
+      "status": 200,
+      "md5": "d452043641ff3b65710a672c96e32eed",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "denmark",
+      "url": "https://download.geofabrik.de/europe/denmark/denmark-261130.osm.pbf",
+      "bytes": 498785280,
+      "status": 200,
+      "md5": "74095c42c58855f4059d945c83d156c6",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "sweden",
+      "url": "https://download.geofabrik.de/europe/sweden/sweden-261130.osm.pbf",
+      "bytes": 1046030805,
+      "status": 200,
+      "md5": "c949f702c2a38793dac95685591e377b",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    },
+    {
+      "id": "kaliningrad",
+      "url": "https://download.geofabrik.de/russia/kaliningrad/kaliningrad-261130.osm.pbf",
+      "bytes": 29354500,
+      "status": 200,
+      "md5": "3d3f9b09d63b648f02d974be77294e75",
+      "snapshotTimestamp": "2026-11-30T21:26:17Z"
+    }
+  ]
+}

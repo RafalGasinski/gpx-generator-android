@@ -1129,3 +1129,200 @@ Nie wykonano wizualnej kontroli UI na Androidzie.
 Lokalny test Beskidy z włączonym szutrem również przeszedł przy limicie JVM
 256 MiB: 83 instrukcje, 3 komunikaty nawierzchni, indeks 155816 krawędzi
 nieutwardzonych. To test JVM, nie pomiar pamięci telefonu.
+
+
+## Katalog regionów R2 i pobieranie test-001
+
+Przygotowane trzy przylegające paczki testowe i catalog/regions.json w widocznym
+paczki-testowe/r2-upload. Szczegóły wysyłania: paczki-testowe/R2-INSTRUKCJA.md.
+Paczek/katalogu nie opublikowano z tej sesji: brak dostępu do zapisu w R2.
+Kolejność publikacji: wszystkie releases/test-001/*.gpxroads, potem katalog.
+Źródła i topologia jak w macierzystej paczce Beskidów; to podział, nie poszerzenie
+pokrycia. Build script odmawia deklarowania bounds poza paczką rodzicem.
+
+Nowy flow UI: Paczki OSM offline → Wybierz region do pobrania → Pobierz albo
+Pobierz cały zestaw. Zgodnie z ostatnią decyzją użytkownika usunięto ręczny
+file picker, zachowano stare prywatne pliki i ich usuwanie. Sama metoda
+RoadPackStore.import nadal służy do walidowanego instalowania pobranych danych.
+Katalog nie jest pobierany przy trasowaniu; samo trasowanie pozostaje offline.
+Brak CORS/kluczy dla natywnego klienta HTTP. Adres publicznego r2.dev jest stałą
+RoadPackDownloadClient.BASE_URL; DNS domeny bloga pozostaje bez zmian.
+
+251 testów JVM +9Python, assembleDebug i checkLocalRoadRouting offline przeszły.
+Testy katalogu: wersje, identyfikatory, ścieżki, zakresy, rozmiary, hash, referencje
+wspólnych paczek. Testy klienta przez OkHttp interceptors zwracające lokalne bajty
+przed transportem sieciowym: streaming/instalacja, wznowienie206, restart200,
+błędne zakresy i502, hash mismatch zachowuje stary plik, anulowanie/retry,
+niezgodność manifestu, konflikt sources na obszarze, katalog max1MiB, rozpoznanie
+zainstalowanych danych po SHA. Brak faktycznych wywołań sieci w unit testach.
+Python: zachowanie pełnej geometrii/access/direction/roundabout w sumie paczek,
+niezmienne OSM IDs, odmowa pokrycia poza rodzicem. Test lokalny trzech paczek:
+brak środkowej odrzucany, komplet po sortowaniu jak w aplikacji daje4428punktów
+GPX i dystans100.58715812394955km dokładnie zgodny z referencją. Także istniejące
+via/pętle/roadbook/tryb szutrowy przeszły. Oddzielny ręczny curl do istniejącego
+R2 test-000 potwierdził Range:206, Content-Range bytes0-15/8381874 i16bajtów.
+
+Do testu telefonu po wysłaniu czterech plików: zainstalować APK, pobrać listę,
+region pojedynczy/cały zestaw, anulować i ponowić, obrócić ekran podczas transferu,
+usunąć region i sprawdzić status, wyznaczyć trasę offline na trzech paczkach.
+Stara pełna paczka Beskidów może maskować brak regionu — do testu granic usunąć
+ją z listy aplikacji. Błędy katalogu/HTTP/SHA nie mogą zastępować dobrych danych.
+Brak wizualnego testu Androida i live pobrania test-001 przed publikacją.
+
+Ograniczenia: zadanie ViewModel (bez usługi w tle po ubiciu procesu), cache .part
+może usunąć system, brak transakcyjnej aktualizacji całego wydania do innej daty.
+Guard odrzuca nakładające się niezgodne źródła z komunikatem o usunięciu starszych
+paczek. Instalacja pojedynczej paczki atomowa jak dotychczas. Brak automatycznego
+wyboru regionów do trasy. Instrukcja opisuje te ograniczenia.
+
+Dodatkowy test blokuje mieszanie nakładających się formatów v1/v2 nawet przy
+identycznych sources; anulowanie aktywnego HTTP rozpoznaje także IOException po
+Call.cancel jako anulowanie zadania. Końcowe251 testów JVM i build przeszły.
+Nazwę wschodniej paczki doprecyzowano do południa Krakowa; końcowe pliki/katalog
+zweryfikowane ponownie pod względem SHA, manifestów i sum wszystkich fragmentów.
+
+
+## Eksport do edytorów WWW — zapis przez systemowy picker
+
+Poprzedni WebNavHelper nie przekazywał pliku stronie, jedynie otwierał jej adres.
+saveGpxToPublicDownloads zapisywał w katalogu aplikacji, choć podawał publiczne
+Pobrane. Zastąpiono ten flow WebExportActions z CreateDocument(application/gpx+xml),
+ContentResolver.write na wybranym URI i późniejszym otwarciem edytora. Gpx.studio
+ma URL https://gpx.studio/app. UI mówi „Zapisz GPX i otwórz…” i wyjaśnia ręczny
+import Plik/File → Otwórz/Open. Bez automatycznego importu i bez uploadu GPX.
+Usunięto nieużywane GpxStudioHelper/MapyCzHelper zawierające ten sam stary błąd.
+Natywne eksporty i model GPX pozostają obsługiwane przez dotychczasowe mechanizmy.
+
+251 testów JVM i assembleDebug offline przeszły. Nie dodano testów pozornie
+sprawdzających stały URL; istniejące testy treści GPX przechodzą. Testy JVM nie
+potwierdzają działania SAF ani importu strony WWW — wymagana kontrola telefonu:
+1. Zapisz GPX i otwórz gpx.studio, wybierz publiczne Pobrane w oknie zapisu.
+2. Sprawdź, że otwiera się /app. W File/Plik → Open/Otwórz wybierz zapisany GPX.
+3. Porównaj ślad i via; sprawdź anulowanie pickera bez zapisu/otwarcia strony.
+4. Obróć ekran podczas wyboru miejsca; snapshot eksportowanej trasy jest w VM.
+5. Zweryfikuj komunikat po błędzie zapisu/otwarcia przeglądarki.
+
+Użytkownik przed tą poprawką potwierdził działanie natywnych handoff DMD² i Locus
+oraz napisał, że konfiguracja/pobieranie po R2 działa. Nie podał dodatkowych
+pomiarów ani szczegółów testu R2. WWW wymaga ponownego testu nowego APK.
+
+
+## Plan produkcyjnej siatki — 16 województw
+
+Plan tools/road_packs/plans/poland-grid-v1.json i raport
+paczki-testowe/plan-paczek-polska.md to konfiguracja i szacunki, nie gotowe pliki
+ani katalog do publikacji. Planner używa extentów16 ekstraktów Geofabrik z
+indeksu źródłowego zapisanego SHA. Przypisuje wspólne komórki1° do buforowanych
+prostokątów województw, zgodnie z marginesem routingu12%/min0.03°. Cały buforowany
+prostokąt kraju wymaga112plików, bbox48/12/56/26; część obszaru leży poza Polską.
+
+build_grid_release.py działa tylko z kompletnym rodzicem v2 obejmującym cały plan.
+Kopiuje strumieniowo niezmienione tile payloads, weryfikuje sumy, liczy prawdziwe
+rozmiary/SHA, zapisuje katalog na końcu i nie nadpisuje istniejącego release ID.
+Nie wygenerowano ani opublikowano plików Polski (brak źródeł PBF). Publiczny
+katalog testowy pozostaje bez zmian. Rzeczywiste rozmiary i testy granic przyszłego
+wydania pozostają do sprawdzenia po przygotowaniu kompletnego źródła.
+
+Nowe4 testy Python: zachowanie bajtów fragmentów rodzica w dzieciach, realne
+rozmiary/SHA i współdzielone referencje, odmowa nadpisania, niepełny source bbox
+lub błędny plan nie publikują katalogu, poprawna siatka i bufor16regionów zgodny
+z RoadBounds. Łącznie13 Python i251 JVM oraz assembleDebug offline przeszły.
+UI opisuje ogólne regiony zamiast testowych Beskidów, rozmiary MB w1e6bajtów.
+Nie zmieniono routingu ani formatów paczek/katalogu; nie testowano UI na telefonie.
+
+
+## Orkiestracja właściwej budowy Polski
+
+Preflight faktycznie sprawdził23źródła Geofabrik z30listopada:9.77GB, rozmiary,
+MD5 i wspólny PBF snapshot2026-11-30T21:26:17Z. Trwające pobieranie i generowanie
+opisuje README. Status/log w paczki-testowe, surowe dane w .artifacts. Nie ma
+jeszcze wyniku produkcyjnego i nie zmieniono publicznego katalogu R2.
+
+16 testów Python przeszło: nowy mały PBF z nagłówkiem, pipeline bez sieci od
+odczytu źródła przez SQLite/parent do katalogu, reużycie parent/wydania, odmowa
+innego snapshotu w tym samym katalogu, pobrany cached source nie używa sieci,
+parsowanie pierwszego pełnego blobu nagłówka PBF. Dotychczasowe251 JVM przeszło.
+
+ProductionRoadPackCheck jest nowym testem OPT-IN (:app:checkProductionRoadRouting),
+wykluczonym z normalnych testów. Uruchomi się po realnej budowie: weryfikacja
+rozmiaru/SHA/manifestów i wszystkich tilechecksums112plików,16regionów i wyznaczenie
+trasy przekraczającej komórki. To nowy snapshot, nie porównujemy bitowo ze starym
+GPX. MaxHeap256MiB, bez sieci/emulatora. Nie uruchomiono go jeszcze: brak plików.
+
+
+## Geometryczny dobór paczek do trasy
+
+RoadPackSelector wyznacza brakujące pliki i sumę bajtów dla query bbox. Uwzględnia
+sumę zainstalowanych obszarów i współdzielone pliki. Używa RoadPackReader.covers,
+więc nie ukrywa luk między paczkami za zewnętrznym prostokątem. Kontrola jest
+geometryczna; instalator/czytnik nadal weryfikują źródła i rzeczywiste pliki.
+
+UI „Dobierz dane do aktualnej trasy” wymaga rozstrzygniętych punktów, używa
+RoadBounds.around dla start/meta/via i LoopPlan.bounds dla wszystkich wariantów
+pętli. Komplet lokalny nie wymaga sieci. Braki pozwalają pobrać katalog jawnie i
+potrzebne pliki; jeśli suma katalogu i danych lokalnych nie pokrywa całości,
+nie proponuje niepełnego downloadu jako rozwiązania. Samo trasowanie offline
+nie pobiera katalogu/paczek, tylko przy brakach kieruje do tej sekcji.
+
+259 JVM (8 nowych) +18Python (2 nowe), assembleDebug offline przeszły. Przypadki:
+trasa przez dwie paczki, istniejąca paczka, współdzielone refs, styk granicy,
+luka w środku, legacy cover, pokrycie części obszaru spoza katalogu, via i pętla,
+nieprawidłowy bbox. Python waliduje rzeczywisty zapisany plan siatki i snapshot
+źródeł bez sieci. Manual-only workflow road-pack-tools.yml przygotowany i YAML
+sprawdzony lokalnie; nie wykonano run w GitHub, brak cron i publikacji.
+
+Telefon: usunąć jedną z3paczek testowych (bez starej pełnej kopii maskującej brak),
+ustawić trasę Kraków–Żywiec, nacisnąć dobór danych — brak ma dotyczyć tylko usuniętej
+paczki. Pobrać, sprawdzić komplet offline bez sieci; przestawić via poza obszar,
+zmienić tryb na pętlę i sprawdzić przeliczenie sugestii. Przy braku pokrycia
+katalogu nie pobierać innych plików bez wyraźnego wyboru regionu przez użytkownika.
+Nie zmieniono algorytmu wyznaczania trasy. Nie wykonano testu UI na Androidzie.
+
+### Podstawa granic państw
+
+`borders/CountryBoundaryTest` i `CountryBoundaryReaderTest`: 16 izolowanych testów,
+bez sieci. Wnętrze/granica/zewnętrze, wyjazd-powrót w wklęsłym wielokącie,
+wąska enklawa, wyspy, styczność i jazda po granicy, orientacja pierścieni,
+niejednoznaczny kraj, walidacja formatu/pochodzenia oraz limity czytnika.
+Dane są syntetyczne; nie potwierdzają zgodności rzeczywistych granic z drogami.
+Mechanizm nie jest jeszcze podłączony do routera. Kontrakt: `docs/BORDERS.md`.
+
+### Rzeczywista granica Polski — opcjonalnie
+
+```sh
+python -m pip install -r tools/road_packs/requirements-boundaries.txt
+python -m unittest discover -s tools/road_packs -p 'test_*.py'
+./gradlew :app:testDebugUnitTest :app:checkCountryBoundaries :app:assembleDebug --offline --max-workers=2
+```
+
+Wymaga lokalnie wygenerowanych danych w `paczki-testowe/granice-polska/` oraz
+paczek `paczki-testowe/r2-production-upload/`. Normalne testy nie wymagają tych
+plików. 276 zwykłych JVM +1 real-data check, 25Python przeszły. Nowy test porównuje
+klasyfikację gęstej indeksowanej geometrii z rzadką geometrią o tym samym kształcie:
+otwory, brzegi, styczność i deterministyczne losowe odcinki. Python sprawdza także
+niekompletne odwołania, odwrócone drogi, topologię i rozdzielenie UE/Schengen.
+
+Pomiar referencji na komputerze: odczyt JSON ~128ms, klasyfikacja 4427 odcinków
+~47.4ms po indeksie (przed nim ~13.85s). Snapshot OSM 2026-11-30, granica Polski
+68k pozycji. Pomiary JVM/256MiB heap, **nie Android**; test zawiera też graf i trasę.
+Nie uruchamia ograniczenia routingu; referencja pozostaje 4428 punktów/100.587km.
+
+### Aktywna opcja Schengen
+
+`SchengenBorderPolicyTest`: 10 dodatkowych izolowanych testów. Domyślne pozostanie
+w kraju startu, leniwy odczyt PL, włączenie sumy obszarów, brak skoków przez obcy
+teren, odrzucenie zagranicznego via, filtrowanie obu kierunków, brakujące węzły,
+jednokierunkowość, fragmenty snap, via i pętla. Cache komórek porównany z dokładną
+geometrią na2000 deterministycznych odcinkach; maleńka enklawa wewnątrz komórki
+nie może być przeoczona.
+
+Końcowy wynik: **286 zwykłych JVM +5 real-data +27Python**, assembleDebug OK.
+Real-data check weryfikuje sumy SHA zasobów, snapshot, referencję4428pkt/100.587km
+oraz rzeczywiste krawędzie przecinające PL-DE, PL-CZ, PL-SK i PL-LT. Przy false
+krawędź znika z grafu, przy true da się przejechać; RU/BY/UA nadal odrzucone.
+Dane granic w app assets, paczki drogowe tylko do testów opcjonalnych.
+
+Na telefonie sprawdzić oba stany przełącznika przy tej samej trasie przygranicznej,
+via/pętlę w jej pobliżu oraz pamięć i czasy. Zmiana flagi unieważnia stary wynik;
+brak granicznych dróg w pobranym obszarze nadal może uniemożliwić połączenie.
+Nie testowano jeszcze wizualnie UI nowej opcji ani rzeczywistego RAM na Androidzie.

@@ -45,7 +45,7 @@ import pl.example.gpxgenerator.routing.OsmAndHelper
 import pl.example.gpxgenerator.routing.OsmAndStatus
 import pl.example.gpxgenerator.routing.RouteHandoffResult
 import pl.example.gpxgenerator.routing.RouteRequest
-import pl.example.gpxgenerator.routing.WebNavHelper
+import pl.example.gpxgenerator.ui.WebExportActions
 import pl.example.gpxgenerator.ui.MapSelectionMode
 import pl.example.gpxgenerator.ui.RoutePointSelector
 import pl.example.gpxgenerator.ui.ViaPointsEditor
@@ -556,6 +556,23 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                     }
                 }
 
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Checkbox(
+                        checked = model.allowSchengenCrossings.value,
+                        onCheckedChange = {
+                            model.allowSchengenCrossings.value = it
+                            resetCandidateState()
+                        },
+                        enabled = !isLoading
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("Zezwalaj na przekraczanie granic w Schengen",
+                            style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("Wyłączone: tylko kraj startu. Włączone: Polska, Niemcy, Czechy, Słowacja i Litwa, w zakresie dostępnych map. Pozostałe granice są wykluczone.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
@@ -667,10 +684,19 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                                     model.loopDistance.value.trim().replace(',', '.').toDoubleOrNull()
                                         ?: throw IllegalArgumentException("Wpisz długość pętli w kilometrach."), model.loopBearing.value) else null
 
-                                val prefs = RoutePreferences(avoidHighways = true, allowGravel = allowGravel, profile = "motorcycle")
+                                val prefs = RoutePreferences(avoidHighways = true, allowGravel = allowGravel, profile = "motorcycle",
+                                    allowSchengenCrossings = model.allowSchengenCrossings.value)
                                 requestDetails = "Start: ${finalStart.latitude}, ${finalStart.longitude}; " +
-                                    "via: $vias; meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}" +
+                                    "via: $vias; meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}; Schengen: ${prefs.allowSchengenCrossings}" +
                                     (loopPlan?.let { "; pętla: ${it.targetKm} km; kierunek: ${it.bearing}°" } ?: "")
+
+                                if (model.useOfflineRoads.value) {
+                                    val bounds = loopPlan?.bounds ?: pl.example.gpxgenerator.network.RoadBounds.around(listOf(finalStart)+vias+finalEnd)
+                                    if (!pl.example.gpxgenerator.offline.packs.RoadPackReader.covers(bounds,model.offlinePacks.value.map { it.bounds })) {
+                                        model.showRoutePackSuggestion.value = true
+                                        throw java.io.IOException("Brak kompletu danych offline. W sekcji danych drogowych wybierz „Dobierz dane do aktualnej trasy”.")
+                                    }
+                                }
 
                                 val candidate = withContext(Dispatchers.IO) {
                                     RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
@@ -723,7 +749,7 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = !isClearingCache && !model.isImportingMap.value && model.roadSourceInitialized.value &&
+                    enabled = !isClearingCache && !model.isImportingMap.value && !model.isLoadingCatalog.value && model.roadSourceInitialized.value &&
                         (!model.useOfflineRoads.value || model.offlinePacks.value.isNotEmpty())
                 ) {
                     Text(if (model.loopMode.value) "Wygeneruj pętlę" else "Wygeneruj trasę po drogach", fontSize = 16.sp, modifier = Modifier.padding(vertical = 4.dp))
@@ -738,6 +764,7 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                         startCoordText = "49.9961, 20.0358"
                         endCoordText = "49.6892, 19.2058"
                         allowGravel = false
+                        model.allowSchengenCrossings.value = false
                         model.clearViaPoints()
                         model.loopMode.value = false
                         mapSelectionMode = MapSelectionMode.SET_START
@@ -978,44 +1005,7 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    // SEKCJA 2: Otwórz w Przeglądarce
-                    Text(
-                        text = "🌐 Otwórz w przeglądarce:",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                    )
-
-                    val webTools = WebNavHelper.WEB_TOOLS
-                    val primaryWebTool = webTools.first { it.isPrimary }
-                    val otherWebTools = webTools.filter { !it.isPrimary }
-
-                    Button(
-                        onClick = {
-                            val msg = WebNavHelper.openInWebTool(context, primaryWebTool, candidate)
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.secondary),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Otwórz w ${primaryWebTool.displayName}")
-                    }
-
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        otherWebTools.forEach { tool ->
-                            OutlinedButton(
-                                onClick = {
-                                    val msg = WebNavHelper.openInWebTool(context, tool, candidate)
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            ) {
-                                Text(tool.displayName)
-                            }
-                        }
-                    }
+                    WebExportActions(candidate, model)
 
                     Spacer(modifier = Modifier.height(4.dp))
 

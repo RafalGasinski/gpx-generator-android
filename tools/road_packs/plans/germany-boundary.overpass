@@ -1,0 +1,5 @@
+[out:json][timeout:60];
+relation(51477)->.country;
+(way(r.country:"outer");way(r.country:"inner");)->.edges;
+.country out meta;
+.edges out geom;

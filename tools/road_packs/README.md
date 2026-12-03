@@ -167,3 +167,159 @@ Oryginał v1 pozostał w .artifacts/road-packs/beskidy-test.gpxroads.
 W aplikacji ponownie zaimportować widoczny plik pod tą samą nazwą, aby zastąpić
 prywatną kopię. Stare kopie pod innymi nazwami usunąć z listy paczek — nie mieszać
 ich z v2 na tym samym obszarze.
+
+## Docelowa siatka Polski — etap planowania
+
+`plans/poland-grid-v1.json` oddziela 16 nazw województw od współdzielonych plików
+siatki 1° × 1°. Stabilne ID pliku zawiera indeksy siatki ćwierćstopniowej i bok
+4 kafelków, np. pl-x0796-y0560-s04. Drobniejszy przyszły podział powinien dostać
+inne ID/nowe wydanie, nie podmieniać starej zawartości.
+
+Plan powstaje z małego indeksu obszarów Geofabrik, bez pobierania PBF:
+
+```sh
+python3.9 tools/road_packs/plan_poland.py /path/index-v1.json \
+  tools/road_packs/plans/poland-grid-v1.json \
+  --report paczki-testowe/plan-paczek-polska.md
+```
+
+Wejściowe obszary są granicami ekstraktów Geofabrik, nie dokładnymi granicami
+administracyjnymi. Województwo wskazuje pełny prostokąt z marginesem 12% / minimum
+0,03°, zgodnym z RoadBounds.around. Dzięki temu zwykła trasa z punktami wewnątrz
+obszaru regionu ma odpowiednie dane do obecnego prostokątnego pobierania.
+Pętle mogą wyjść poza region, podobnie trasy do innych województw. To nie jest
+obietnica wydajności dowolnie długiej trasy — limity RAM/nodes nadal obowiązują.
+
+Bieżący wariant: 112 unikalnych paczek i pełny wymagany prostokąt źródłowy
+48°–56°N, 12°–26°E. Obejmuje także obszary poza Polską, potrzebne przez obecny
+model bbox i marginesy. Raport zawiera WYŁĄCZNIE ekstrapolacje rozmiaru z Beskidów,
+nie dane pomiarowe gotowych województw. Plan nie jest catalog/regions.json.
+
+### Budowanie prawdziwych plików
+
+Najpierw trzeba przygotować kompletną paczkę macierzystą v2 z jednolitego,
+referencyjnie kompletnego źródła obejmującego cały wymagany prostokąt. Sam plik
+poland.osm.pbf ani zestaw polskich województw nie gwarantuje danych poza granicą.
+Potrzebne dane sąsiadów z tego samego snapshotu lub kompletny większy wyciąg.
+Nie wpisywać wymaganego bbox do manifestu, jeśli źródła go nie pokrywają.
+
+Dopiero z takim rodzicem:
+
+```sh
+python3.9 tools/road_packs/build_grid_release.py \
+  /path/complete-parent.gpxroads \
+  tools/road_packs/plans/poland-grid-v1.json \
+  paczki-testowe/r2-production-upload --release pl-2026-12-01
+```
+
+Macierzystą paczkę można przygotować istniejącym build_pack.py jednym przebiegiem
+po kompletnych źródłach. Nowy podział następnie kopiuje strumieniowo oryginalne
+fragmenty 0,25° do plików siatki — bez ponownego skanowania PBF 112 razy i bez
+wczytywania całego grafu do RAM. Zachowuje payload kafelków, OSM IDs i źródła.
+Weryfikuje sumy i kompletność fragmentów, oblicza realne rozmiary/SHA plików.
+Katalog zapisuje na końcu. Istniejącego release ID nie nadpisuje.
+
+Przed publikacją: testy tras przez granice paczek i zgodności źródeł, pomiar
+realnych rozmiarów regionów (cel roboczy 10–50 MB na plik), dopiero wtedy upload
+nowego releases/<id>/ i na końcu katalogu. Z tej sesji nie pobrano PBF, nie
+wygenerowano plików Polski i nie zmieniono publicznego katalogu R2 test-001.
+
+Aplikacja obsługuje wspólne packIds w regionach; usunięto etykiety UI zakładające
+trzy testowe Beskidy. Niezgodne stare paczki testowe trzeba usunąć przed instalacją
+innego snapshotu (aktualny guard nie dopuszcza mieszania źródeł/formatów).
+
+## Uruchomione przygotowanie źródeł — 2026-12-01
+
+Zweryfikowany zestaw `plans/geofabrik-sources-2026-11-30.json` zawiera23datowane
+wyciągi z download.geofabrik.de, razem9 766 693 490bajtów. Preflight sprawdził
+rozmiary, MD5 i nagłówki PBF: wszystkie mają snapshot2026-11-30T21:26:17Z.
+Polska i obszary sąsiadów zostały dobrane do prostokąta48/12/56/26; mniejsze
+podregiony zastępują część pełnych krajów. Dane Kaliningradu również są pobierane
+z niemieckiego Geofabrik, nie z rosyjskiego serwera. Nie pobieramy całej Europy.
+
+Uruchomienie z katalogu projektu (wymaga pyosmium, Python>=3.9):
+
+```sh
+nice -n 10 /private/tmp/gpx-roadbook-venv/bin/python -u \
+  tools/road_packs/build_production.py \
+  tools/road_packs/plans/geofabrik-sources-2026-11-30.json \
+  tools/road_packs/plans/poland-grid-v1.json \
+  .artifacts/production/work paczki-testowe/r2-production-upload \
+  --release pl-2026-12-01 \
+  --progress paczki-testowe/generowanie-polski.json \
+  --android-check --log paczki-testowe/generowanie-polski.log
+```
+
+Ścieżka venv jest lokalnym środowiskiem tej sesji; po jego usunięciu utwórz własne
+z requirements.txt. Status i log są widoczne w Finderze, nie trafiają do Git.
+Raw PBF, SQLite/WAL, indeksy i parent pozostają w ignorowanym .artifacts.
+
+Proces pobiera źródła kolejno i wznawia .part. Po MD5 sprawdza ponownie wspólny
+timestamp i zapisuje SHA źródeł. Przetwarza jedno źródło naraz z file-backed
+node index, jednym wątkiem libosmium i małymi kolejkami. Indeks jest usuwany po
+każdym źródle. SQLite używa WAL, zapisuje ukończone źródła; ponowienie deduplikuje
+już zatwierdzone ways. Przy zmianie zestawu źródeł trzeba użyć nowego katalogu
+roboczego — fingerprint odrzuci pomieszanie snapshotów. Kontroluje wolne miejsce
+z rezerwą12GiB podczas pobierania oraz okresowo w przetwarzaniu.
+
+Po zbudowaniu parenta generuje112paczek i katalog, raport rzeczywistych rozmiarów
+paczki-testowe/rozmiary-paczek-polska.md. Z --android-check uruchamia osobno
+:app:checkProductionRoadRouting (offline, bez emulatora, limit256MiB): sprawdza
+rozmiary/SHA/manifesty/wszystkie sumy fragmentów oraz trasę Kraków–Żywiec przez
+siatkę. Nowy snapshot może legalnie zmienić geometrię wobec listopadowej referencji,
+więc test sprawdza spójność i sensowny wynik, nie identyczność ze starym GPX.
+Status complete z androidVerification=passed oznacza zakończenie tego sprawdzenia.
+Status failed wymaga odczytania logu. Ponowienie może użyć gotowego parenta/zweryfikowanego
+wydania i ponowić weryfikację, bez nadpisywania zawartości istniejącego wydania.
+
+To nie jest usługa systemowa ani harmonogram: proces wymaga działającego komputera
+oraz uruchomionej sesji roboczej. Przerwane pobieranie/budowę można ponowić powyższą
+komendą. Nie wysyła nic na R2 automatycznie. Publiczny katalog pozostaje test-001
+zanim prawdziwe pliki przejdą weryfikację i zostaną opublikowane.
+
+## Dobór paczek do bieżącej trasy i ręczne CI
+
+W aplikacji: Paczki OSM offline → „Dobierz dane do aktualnej trasy”. Ustawione
+punkty muszą mieć współrzędne (wybór z wyszukiwarki/mapy); via i pełny obszar
+planowanych wariantów pętli są uwzględniane. Przycisk sprawdza istniejące pokrycie
+lokalne. Gdy już jest kompletne, nie pobiera nawet katalogu. W przeciwnym razie
+pobiera listę i proponuje wyłącznie przecinające obszar trasy brakujące pliki,
+z podaniem łącznego rozmiaru. Samo trasowanie nie uruchamia pobierania.
+
+Selektor używa tej samej kontroli sumy prostokątów co czytnik. Zewnętrzny bbox
+nie maskuje luk, sam styk granic nie wymaga następnej paczki, wspólne pliki nie
+są liczone wielokrotnie. Pełne starsze paczki też mogą zapewniać pokrycie. Jest to
+sprawdzenie geometryczne, nie walidacja aktualności/zgodności źródeł — za te
+nadal odpowiada instalator i czytnik. Nie zastępuje przyszłej zmiany modelu
+pokrycia, przycinania do kraju ani wyboru przekraczania granic.
+
+.github/workflows/road-pack-tools.yml to ręcznie uruchamiany workflow_dispatch
+z testami Python/builderów i wersjonowanych planów. Brak cron, pobierania PBF,
+sekretów i publikacji R2. Lokalnie zweryfikowano YAML i testy; workflow nie został
+uruchomiony w GitHub. Pełny harmonogram/build/publikację należy dołączyć po
+weryfikacji obecnego realnego wydania i doborze runnera z odpowiednim dyskiem.
+
+### Dane granic państw — osobny etap
+
+`build_boundaries.py source.osm.pbf output.boundaries.json --country PL` wyciąga
+kompletną geometrię admin_level2 z lokalnego źródła. Wymaga osobnego
+`requirements-boundaries.txt` (osmium + Shapely), nie pobiera OSM. Sprawdza
+odwołania i topologię, nie domyka brakujących fragmentów ani nie naprawia geometrii.
+Relacje zagnieżdżone jako outer/inner wymagają osobnej obsługi i obecnie są błędem.
+Dateline wymaga uprzedniego podziału. Raport ma pochodzenie, SHA źródła/wyniku,
+liczniki i informację o granicach morskich; dane mają atrybucję OSM/ODbL.
+Nie jest to część publikowanego katalogu paczek i nie jest jeszcze osadzone w APK.
+Przykład i aktualny wynik: `paczki-testowe/granice-polska/README.md`.
+
+`plans/travel-areas-2026-12-01.json` to oddzielne metadane planu: UE i Schengen,
+źródła i data sprawdzenia. Planowane opcje dotyczą Schengen i pozostałych granic;
+nie są jeszcze aktywne. Szczegóły dalszej integracji w `docs/BORDERS.md`.
+
+Aktualizacja: geometrie PL/DE/CZ/SK/LT są już dołączone jako osobne pliki w
+`app/src/main/assets/borders/` i wykorzystywane przez jeden przełącznik Schengen.
+Nie są częścią katalogu drogowego. `build_boundaries.py --provider ...` pozwala
+poprawnie opisać źródło inne niż Geofabrik. Dla DE użyto odpowiedzi OSM dresel
+z bazą o tym samym timestamp co drogi; zapisany JSON i zapytanie są konwertowane
+przez `convert_boundary_overpass.py` (bez sieci), potem walidowane zwykłym builderem.
+Nigdy nie uznawać niepełnej/timeoutowej odpowiedzi za granicę. Raport/hash/daty
+zasobów kontroluje `:app:checkCountryBoundaries`. Dokładny kontrakt w docs/BORDERS.md.

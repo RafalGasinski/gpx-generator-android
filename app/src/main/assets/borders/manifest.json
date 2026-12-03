@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "scope": "Poland and its Schengen neighbours",
+  "countries": [
+    {
+      "code": "PL",
+      "path": "pl.boundaries.json",
+      "sha256": "d2ec5234c0f73411546f293803b07f038e960433e678b380d3b8afff322e8390",
+      "sizeBytes": 1596528,
+      "relationId": 49715,
+      "relationVersion": 1333,
+      "snapshot": "2026-11-30T21:26:17Z",
+      "sourceSha256": "da9946a89f1567d7e85aab3d06341f46339d3f8f72bd05dbac9fe4681b06aa27",
+      "sourceKind": "Geofabrik country PBF"
+    },
+    {
+      "code": "DE",
+      "path": "de.boundaries.json",
+      "sha256": "815d6d3a2fb937278d2be9c8573b6d7acac2665b41e6e71dbc4f1cf21427bef0",
+      "sizeBytes": 3736083,
+      "relationId": 51477,
+      "relationVersion": 2184,
+      "snapshot": "2026-11-30T21:26:17Z",
+      "sourceSha256": "149380c2ba7148763e179f41b57937ada75d0a777da498822245fb703f920a74",
+      "sourceKind": "Overpass geometry-only PBF"
+    },
+    {
+      "code": "CZ",
+      "path": "cz.boundaries.json",
+      "sha256": "a356f2ec3fdcfcbedc5620a555f6787cd43d6b9c8548921b0d3726ccd15f5c06",
+      "sizeBytes": 2974355,
+      "relationId": 51684,
+      "relationVersion": 1268,
+      "snapshot": "2026-11-30T21:26:17Z",
+      "sourceSha256": "cc202c6f9fb426186489c5b46ce0386608508fe324f525a3c6e1587ce90e3237",
+      "sourceKind": "Geofabrik country PBF"
+    },
+    {
+      "code": "SK",
+      "path": "sk.boundaries.json",
+      "sha256": "854e3943fc78f0fd3e9c9bf12c582dda88953a19c582d86e3fe1044b420305c9",
+      "sizeBytes": 958515,
+      "relationId": 14296,
+      "relationVersion": 675,
+      "snapshot": "2026-11-30T21:26:17Z",
+      "sourceSha256": "5eb635f902658056779a57ecab70be67ee4110a935195d60a961dbe47aa1091b",
+      "sourceKind": "Geofabrik country PBF"
+    },
+    {
+      "code": "LT",
+      "path": "lt.boundaries.json",
+      "sha256": "b367238e6516d085418337ff7ce09a2acd27e91f3cc702138847911d20fb770b",
+      "sizeBytes": 1201716,
+      "relationId": 72596,
+      "relationVersion": 556,
+      "snapshot": "2026-11-30T21:26:17Z",
+      "sourceSha256": "6b719159e14d1159f67e9e833062efd50a67cbd72a9db474e17c7d5eb41e7c55",
+      "sourceKind": "Geofabrik country PBF"
+    }
+  ],
+  "license": "ODbL-1.0",
+  "attribution": "© OpenStreetMap contributors",
+  "licenseUrl": "https://www.openstreetmap.org/copyright",
+  "germanyOverpass": {
+    "endpoint": "https://ovp.dresel.systems/api/interpreter",
+    "snapshot": "2026-11-30T21:26:17Z",
+    "osmBase": "2026-11-30T21:26:17Z",
+    "historical": false,
+    "responseSha256": "6a9c73df74e399e005575685c1b26fac042a438bd28ea99de7810fa87052476d",
+    "querySha256": "71bdd8910ed0af6fc0a125efd628f08b6d8dc9d0cd1653bf0f152dc552e065a0",
+    "note": "Derived geometry-only PBF; non-geometry member objects and original way/node metadata omitted."
+  }
+}

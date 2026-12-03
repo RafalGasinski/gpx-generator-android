@@ -62,14 +62,21 @@ object RouteCandidateGenerator {
             val t0 = System.nanoTime()
             require(viaPoints.size <= ViaRoutePlanner.MAX_VIA_POINTS) { "Maksymalnie ${ViaRoutePlanner.MAX_VIA_POINTS} punktów via." }
             require(loopPlan == null || (loopPlan.start == start && viaPoints.isEmpty())) { "Pętla używa własnych punktów pomocniczych." }
+            onProgress("Sprawdzanie dozwolonego obszaru granic...")
+            val borderPolicy = pl.example.gpxgenerator.borders.CountryBoundaryAssets.policy(
+                context, start, preferences.allowSchengenCrossings)
+            borderPolicy.validateStop(start, "Start")
+            viaPoints.forEachIndexed { index, point -> borderPolicy.validateStop(point, "Via ${index + 1}") }
+            borderPolicy.validateStop(end, "Meta")
             val bounds = loopPlan?.bounds ?: RoadBounds.around(listOf(start) + viaPoints + end)
-            val prepared = prepareGraph(context, bounds, preferences, offlinePacks, memory, onProgress, generateRoadbook)
+            val prepared = prepareGraph(context, bounds, preferences, offlinePacks, memory, onProgress, generateRoadbook, borderPolicy)
 
             onProgress("🔍 Wyznaczanie optymalnej ścieżki A* po drogach bocznych...")
             val collectEdges = captureTraversals || generateRoadbook
             val loop = loopPlan?.let { LoopRoutePlanner.findPath(prepared.graph, it, captureTraversals = collectEdges, onProgress = onProgress) }
             val roadRoute = loop?.route ?: ViaRoutePlanner.findPath(prepared.graph, start, end, viaPoints, adaptStops = true, captureTraversals = collectEdges, onProgress = onProgress)
             val pathResult = roadRoute.path
+            borderPolicy.validateRoute(pathResult.pathPoints)
 
             val routingFinished = System.nanoTime()
             val roadbook = if (generateRoadbook) {
@@ -126,7 +133,8 @@ object RouteCandidateGenerator {
     /** Keep source way lists out of the routing stack once the graph has been constructed. */
     private fun prepareGraph(context: Context, bounds: RoadBounds,
         preferences: RoutePreferences, offlinePacks: List<File>?, memory: HeapMonitor,
-        onProgress: (String) -> Unit, generateRoadbook: Boolean): PreparedGraph {
+        onProgress: (String) -> Unit, generateRoadbook: Boolean,
+        borderPolicy: pl.example.gpxgenerator.borders.SchengenBorderPolicy): PreparedGraph {
         RouteMemoryBudget.check("odczyt danych")
         val offlineData = offlinePacks?.let { RoadPackReader.read(it, bounds, onProgress) }
         val roads = offlineData?.roads ?: OverpassClient.fetchRoadsInBoundingBox(context, bounds, onProgress)
@@ -138,7 +146,8 @@ object RouteCandidateGenerator {
         onProgress("🏗️ Budowanie grafu dróg (${roads.nodes.size} węzłów, ${roads.ways.size} odcinków)...")
         val graphStarted = System.nanoTime()
         RouteMemoryBudget.check("budowanie grafu")
-        val graph = OsmRoadGraph.buildOwned(roads, preferences, includeRoadbookMetadata = generateRoadbook)
+        val graph = OsmRoadGraph.buildOwned(roads, preferences, includeRoadbookMetadata = generateRoadbook,
+            segmentAllowed = borderPolicy::allowsSegment)
         val graphFinished = System.nanoTime()
         memory.sample()
         return PreparedGraph(graph, roads.fromCache, roads.payloadSizeBytes, roads.diagnostics,

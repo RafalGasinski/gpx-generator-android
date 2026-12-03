@@ -471,3 +471,389 @@ więc nie gwarantuje eliminacji timeoutów. Szczegóły: https://overpass.ch/doc
 Lokalny test Beskidy z włączonym szutrem również przeszedł przy limicie JVM
 256 MiB: 83 instrukcje, 3 komunikaty nawierzchni, indeks 155816 krawędzi
 nieutwardzonych. To test JVM, nie pomiar pamięci telefonu.
+
+
+## Hosting R2 i przyszła migracja DNS
+
+- Użytkownik ma aktywne R2 oraz domenę zarejestrowaną w OVH. Blog jest publikowany
+  przez GitHub Actions; docelowego hostingu nie potwierdzono — prawdopodobne GitHub
+  Pages sprawdzić w repo Settings → Pages. Nie zakładać hostingu bloga w OVH.
+- Na razie NIE zmieniać DNS ani domeny. Do testów włączyć Public Development URL
+  r2.dev w Settings bucketa, bez konfiguracji OVH. R2.dev ma ograniczenia ruchu
+  i jest przeznaczone do testów, nie docelowej dystrybucji produkcyjnej.
+- Sugerowany bucket gpx-generator-road-packs, klasa Standard; najpierw istniejący
+  plik releases/test-000/beskidy-test.gpxroads. Trzy sąsiadujące paczki + katalog
+  catalog/regions.json nadal wymagają przygotowania; nazwy beskidy-zachod/centrum/
+  wschod były propozycją, nie zatwierdzonym/gotowym podziałem. Pobieranie katalogu
+  w aplikacji również jeszcze niezaimplementowane. Nie publikować fikcyjnego katalogu.
+- Gdy użytkownik wróci do własnej domeny: (1) kopia strefy OVH + potwierdzenie Pages,
+  (2) dodać całą domenę do Cloudflare Free bez przełączania DNS, (3) odtworzyć wszystkie
+  potrzebne rekordy, także www, poczta i weryfikacje; blog początkowo DNS only,
+  (4) porównać obie strefy, automatyczny skan nie jest kompletny, (5) wyłączyć istniejący
+  DNSSEC w OVH przed zmianą delegacji, (6) zmienić autorytatywne serwery DNS w OVH
+  na przydzielone Cloudflare, domenę nadal odnawiać w OVH, (7) test bloga HTTPS,
+  www/apex, poczty i kolejnej publikacji Actions, (8) dopiero potem podłączyć
+  mapy.<domena> w R2 Custom Domains i sprawdzić pobranie/sumy, (9) skonfigurować
+  ponownie DNSSEC z danymi Cloudflare. Workflow Actions powinien pozostać bez zmian
+  przy tej samej domenie i GitHub Pages, ale potwierdzić przed migracją.
+- Darmowy standardowy wariant wymaga obsługi DNS całej domeny przez Cloudflare.
+  Pozostawienie DNS OVH z CNAME setup wymaga Business/Enterprise; delegowana
+  oddzielna strefa subdomeny Cloudflare — Enterprise. Subskrypcja R2 nie zapewnia
+  tych planów. Nie sugerować CNAME do r2.dev jako wspieranej konfiguracji.
+- Dokumentacja: https://developers.cloudflare.com/r2/buckets/public-buckets/
+  https://developers.cloudflare.com/dns/zone-setups/full-setup/setup/
+  https://developers.cloudflare.com/dns/zone-setups/partial-setup/
+  https://developers.cloudflare.com/dns/zone-setups/subdomain-setup/
+
+- Użytkownik uruchomił publiczny bucket testowy R2: https://pub-34b7de26cef34ecd9f42c7ec51c2f8a3.r2.dev
+  Plik /releases/test-000/beskidy-test.gpxroads pobrany i zweryfikowany: 8381874 B; SHA-256 236eb8e742c4ebe3f0cab2a5dbf565fa125776208d42b1edf0d3871e346b94f2.
+  Zgodny z lokalną paczką: True. Konfiguracja DNS własnej domeny nadal odłożona.
+
+
+## Katalog i pobieranie regionów R2 — test-001
+
+- Zaimplementowano lokalnie test-001: trzy przylegające paczki rozdzielone
+  z istniejącej kompletnej paczki v2, bez nowych zapytań/PBF. Zachód bbox
+  49.64/19.09/50.05/19.45 (2648617 B), centrum do19.80 (2382552 B), wschód do20.15
+  (3424428 B). Sources/directions/access/surface/roundabouts/OSM IDs zachowane.
+  Widoczny folder paczki-testowe/r2-upload zawiera releases/test-001/*.gpxroads
+  i catalog/regions.json. Instrukcja paczki-testowe/R2-INSTRUKCJA.md.
+- Podział buduje offline tools/road_packs/build_test_release.py (SQLite staging,
+  fragmenty źródła walidowane SHA; nie deklaruje pokrycia poza rodzicem). Katalog
+  schemaVersion1: release, packs(id/name/path/sizeBytes/sha256/bounds/formatVersion),
+  regions(id/name/packIds); region może wskazać wiele współdzielonych plików.
+- Aplikacja: pobieranie katalogu na przycisk, lista regionów i cały zestaw,
+  status Pobrano, postęp, anulowanie, wznowienie przez HTTP Range. Natywny HTTP,
+  bez kluczy w aplikacji, publiczny BASE_URL z istniejącego r2.dev. Bufor64KiB,
+  zapis .part w cache, SHA i manifest przed prywatnym importem/aktywacją. Hash mismatch
+  usuwa wadliwy fragment, błędy sieci/anulowanie go zachowują. Serwer200 poRange
+  powoduje restart, 206 wymaga zgodnego Content-Range. Katalog max1MiB, paczka2GiB.
+  Cache może zostać usunięty przez system. Praca w ViewModel scope, przetrwa obrót,
+  bez usługi pobierania po ubiciu procesu; retry wznawia zachowany plik.
+- Nowa decyzja użytkownika: USUNĄĆ ręczny import z telefonu i zastąpić listą regionów.
+  Usunięto OpenDocument i przycisk ręcznego dodawania z OfflineRoadSource. Zachowano
+  wewnętrzne RoadPackStore.import używane przez downloader oraz stare zainstalowane
+  pliki do użycia/usunięcia. Poprzedni plan pozostawienia importu ręcznego nieaktualny.
+- Instalacja blokuje niezgodne sources w nakładających się paczkach (również styk
+  na granicy), zamiast tworzyć mieszany niedziałający graf. Na tym etapie nie ma
+  transakcyjnej aktualizacji całego wydania; przy nowym snapshot wymagane usunięcie
+  starszych wskazanych paczek. Brak automatycznego doboru regionu do trasy.
+- Nie opublikowano plików na R2 (brak dostępu do zapisu). Użytkownik ma wysłać trzy
+  paczki, następnie catalog/regions.json, zachowując klucze bez prefiksu r2-upload.
+  Po publikacji można sprawdzić pełny flow. Stary test-000 pozostaje dostępny.
+- Test realnego Range na test-000: HTTP206, bytes0-15/8381874,16B; potwierdzono
+  obsługę zakresów hostingu bez wysyłania nowych plików. Testy JVM klienta całkowicie
+  offline przez lokalne interceptory, bez DNS/sieci. 251 testów JVM +9Python oraz
+  assembleDebug przeszły. Lokalny test3paczek: brakcentrum odrzucany, komplet daje
+  dokładnie te same4428punkty i100.58715812394955km. Pozostałe via/pętle/roadbook
+  również przechodzą przy256MiB. Nie wykonano testu UI na telefonie ani pełnego
+  pobrania nowychregionów zR2 — czeka na uploadużytkownika.
+
+- Uzupełnienie guardu instalacji: przy nakładających się obszarach format v1/v2
+  również musi być zgodny, nie tylko sources (flagi rond zmieniają równość ways).
+  Test tego przypadku podniósł zestaw do251 testów JVM. Wschodni region nazwany
+  „Skawina, południe Krakowa”, bo bbox nie obejmuje całego Krakowa. Końcowe pliki
+  i katalog ponownie zweryfikowano rozmiarami/SHA/manifestami i sumami fragmentów.
+
+
+## Weryfikacja użytkownika i poprawka eksportu WWW
+
+- Użytkownik potwierdził działanie po skonfigurowaniu katalogu R2 oraz ręcznie
+  przetestował integracje natywne DMD² i Locus — działają. Szczegółowych pomiarów
+  ani zakresu sprawdzenia pobierania nie podał; nie dopisywać takich wyników.
+- Zgłoszenie WWW gpx.studio: Chrome otwierał landing page, GPX nie był importowany.
+  Przyczyna w kodzie: WebNavHelper zapisywał plik lokalnie i otwierał sam URL;
+  brak przekazania pliku stronie. Dodatkowo saveGpxToPublicDownloads faktycznie
+  używał getExternalFilesDir(DIRECTORY_DOWNLOADS), czyli katalogu aplikacji,
+  a komunikat fałszywie podawał publiczne Pobrane/Trasy GPX.
+- Poprawiono flow na jawny „zapis i ręczny import”: ACTION_CREATE_DOCUMENT
+  application/gpx+xml, użytkownik wybiera miejsce (np. Pobrane), zapis przez
+  ContentResolver na IO, następnie otwarcie gpx.studio/app (bez landing page).
+  Strona wymaga Plik/File → Otwórz/Open i wskazania zapisanego dokumentu.
+  Inne przyciski WWW korzystają z tego samego jawnego flow, bez obietnicy autoimportu.
+  Nie twierdzić, że problemem były ustawienia Chrome.
+- PendingWebExport i isExportingWeb w ViewModel przechowują snapshot trasy/serwisu
+  przy obrocie; anulowanie okna zapisu nie otwiera przeglądarki. Błąd otwarcia
+  przeglądarki po zapisie jasno mówi, że plik został zapisany. UI WebExportActions.
+  Usunięto błędną metodę pseudo-publicznego zapisu i dwa nieużywane duplikaty
+  GpxStudioHelper/MapyCzHelper. Natywne otwieranie GPX nadal przez NavAppDetector.
+- Dokumentacja gpx.studio: https://gpx.studio/app i
+  https://gpx.studio/help/menu/file (lokalny import),
+  https://gpx.studio/help/integration (publiczne URL i CORS dla integracji embed).
+  Obecnie brak automatycznego przesyłania GPX na R2/inny serwer. Publiczne linki
+  wymagałyby osobnego flow; nie dodano go bez uzgodnienia.
+- 251 testów JVM i assembleDebug offline przeszły; APK paczki-testowe/app-debug.apk.
+  Agent nie testował UI Chrome/SAF na telefonie, potrzebny test zapisu/importu.
+
+
+## Docelowy podział Polski — 2026-12-01
+
+- Użytkownik chce przejść do docelowego podziału, rozważa drobniejszą granulację,
+  ale na razie 16 województw wystarczy. Nie ma lokalnego .osm.pbf. Pyta też o
+  rozmiary w porównaniu z OsmAnd. Nie pobrano dużych źródeł bez przygotowanego planu.
+- Przygotowano planner tools/road_packs/plan_poland.py i wersjonowany plan
+  tools/road_packs/plans/poland-grid-v1.json. Źródło extentów: oficjalny indeks
+  https://download.geofabrik.de/index-v1.json (SHA w planie), 16 subregionów parent
+  poland. To obszary ekstraktów, nie dokładne granice administracyjne.
+- 16 pozycji UI wskazuje wspólne paczki1°×1°, w środku dotychczasowe0.25°kafelki.
+  Każdy region to pełny prostokąt z marginesem RoadBounds12% / min0.03°. Cały katalog
+  obejmuje buforowany krajowy bbox48/12/56/26,112 plików. Jest to konserwatywny wariant
+  pod obecne pobieranie prostokąta, w tym teren sąsiadów. Nie obiecywać pełnego
+  pokrycia z samego Poland PBF ani wydajności dowolnych długich tras.
+- Widoczny raport paczki-testowe/plan-paczek-polska.md: ekstrapolacja, NIE pomiar
+  produkcyjnych plików. Około17–20MB/cell z gęstości Beskidów, cel10–50MB; województwa
+  około150–450MB, Małopolskie8plików/~154MB, Śląskie12/~228MB. Wszystkie unikalne
+  komórki około2062MB. Nie sumować rozmiarów regionów (wspólne pliki). Sea/różna gęstość
+  i graniczne duplikaty mogą istotnie zmienić wynik. Osmand ma mapy/adresy/POI/transport,
+  nasze dane są węższe, ale przez bbox i bufory nie gwarantować mniejszego zestawu
+  województwa. Nie zweryfikowano aktualnego porównywalnego rozmiaru OBF.
+- Nowy tools/road_packs/build_grid_release.py wymaga rzeczywiście kompletnej
+  macierzystej paczki v2 pokrywającej plan. Sprawdza granice, ID, referencje i sumy
+  fragmentów; strumieniowo kopiuje niezmienione kafelki, bez rekonstrukcji grafu.
+  Realny katalog powstaje dopiero z wygenerowanych plików/rozmiarów/SHA, katalog
+  ostatni, istniejące release ID odrzucane. Parent można zbudować jednym przebiegiem
+  dotychczasowego buildera z większego kompletnego PBF lub spójnych danych sąsiadów.
+- UI RegionDownloads nie jest już przywiązane do trzech Beskidów, pokazuje regiony
+  katalogu i rozmiar brakujących plików całego katalogu. MB ujednolicone do1e6 bajtów.
+  Nie podmieniono publicznego R2, nie wygenerowano Polski/nowego katalogu produkcyjnego.
+  Test-001 pozostaje aktywnym zestawem. Następna praca: pozyskanie kompletnego źródła,
+  budowa/pomiar pilotażowych rzeczywistych komórek, potem wydanie; koszt i miejsce
+  przygotowania danych osobno od taniego R2. Wersje o innych źródłach nadal wymagają
+  usunięcia niezgodnych starych paczek przed instalacją, brak transakcyjnych aktualizacji.
+- 13 testów Python (nowe4: plan/bufor/grid, payload-child==parent, współdzielone
+  referencje/realne sumy, odmowa niepełnego źródła i nadpisania wydania), 251 JVM
+  i assembleDebug offline przeszły. Brak testu pełnej Polski, brak nowych PBF.
+
+
+## Budowa Polski faktycznie uruchomiona — 2026-12-01
+
+- Użytkownik zaakceptował pozyskanie danych i generowanie jak dla Beskidów,
+  zapytał o bloker. Sprawdzono wolne58GiB. Europa33.2GB niepotrzebna; wybrano23
+  wyciągi krajów/podregionów z Geofabrik,9 766 693 490B. Zestaw jest w
+  tools/road_packs/plans/geofabrik-sources-2026-11-30.json. Wszystkie HEAD/MD5
+  i małe nagłówki PBF zweryfikowane, wspólny snapshot2026-11-30T21:26:17Z.
+  Niemieckie serwery download.geofabrik.de, także dane geograficzne Kaliningradu;
+  nie dodano rosyjskich serwerów. Źródła pokrywają ląd wymagany bbox48/12/56/26.
+- Nowe preflight_sources.py sprawdza metadane/nagłówek bez pełnego pobierania.
+  build_production.py pobiera/wznawia kolejno, sprawdza MD5 i timestamp/SHA,
+  staged SQLite WAL i completed-sources, usuwa file-backed node index po źródle,
+  buduje parent/grid/realny katalog/raport rozmiarów. Fingerprint katalogu roboczego
+  blokuje inne źródła; istniejący poprawny parent/release można ponownie zweryfikować.
+  CPU nice10, libosmium1thread/queues2, kontrole rezerwy12GiB. Bez GPU/emulatora.
+- Pobieranie ruszyło, transfer wolny. Pierwszą sesję15539 (PID11847) przerwano
+  łagodnie SIGINT, zachowując fragment Polski, żeby dodać log/status i guard w fazie
+  węzłów. Próba nohup(11953) nie utrzymała procesu po zakończeniu polecenia w tym
+  środowisku — nie obiecywać systemowej usługi ani trwałości po zamknięciu runtime.
+- BIEŻĄCY worker działa w exec session38893, PID12046 (sprawdzony pgrep), pełna
+  komenda w README. Widoczny postęp paczki-testowe/generowanie-polski.json,
+  log paczki-testowe/generowanie-polski.log. Ostatni odczyt źródło1/23 Poland,
+  208527360/2125053097B (2026-12-01T14:04:00Z); NIE traktować jako finalnego wyniku,
+  odczytać bieżący status. Sesja może wymagać wznowienia komendą z README.
+- Po plikach automatycznie :app:checkProductionRoadRouting --offline maxworkers1,
+  oddzielny opt-in test ProductionRoadPackCheck wykluczony z normalnych unit tests:
+  16regionów, rozmiary/SHA/manifests/tilechecksums, trasa Kraków–Żywiec z nowego
+  snapshotu (bez bitowej zgodności ze starym listopadowym GPX, dane mogły się zmienić).
+  Limit256MiB. Status complete+androidVerification passed to gotowy lokalny wynik.
+- 16 testów Python (w tym pełny mały pipeline bez sieci, resume i niezmienny
+  fingerprint, weryfikacja nagłówka i cached source),251 normalnych JVM przeszło.
+  Test produkcyjny NIE uruchomiony jeszcze — dane dopiero się pobierają. Nie twierdzić,
+  że112paczki są gotowe lub że znamy realne rozmiary. Publiczne R2 nie zmienione.
+  Wynik docelowy paczki-testowe/r2-production-upload, raport realnych rozmiarów
+  paczki-testowe/rozmiary-paczek-polska.md powstanie po generowaniu. Dalsza praca:
+  monitorować worker/status/log, rozwiązywać realne błędy, zweryfikować wynik;
+  nie kończyć twierdzeniem o ukończeniu zanim status/testy nie potwierdzą.
+
+## Uzgodniony plan dalszej pracy — granice i dystrybucja paczek
+
+- Użytkownik zdecydował: poczekać na obecne pobieranie; poniższe punkty są planem
+  następnych etapów, nie poleceniem natychmiastowej implementacji ani zatrzymania
+  obecnego procesu. Sprawdzić aktualny worker/status/log przed raportowaniem wyniku.
+  2.125 GB to sam PBF Polski; 9.767 GB to wszystkie 23 źródła, nie rozmiar gotowych
+  paczek ani transfer wymagany od użytkownika telefonu. Użytkownik zwrócił uwagę
+  na nieproporcjonalnie duży zakres danych sąsiadów. Nie mylić procentu pierwszego
+  pliku z postępem całego zestawu.
+- Kolejność: (1) zakończyć obecny przebieg, zweryfikować katalog/pliki i test
+  produkcyjny, zmierzyć rzeczywiste rozmiary; (2) opracować ciaśniejsze pokrycie
+  Polski z uzasadnionym pasem przygranicznym oraz obsługę granic; (3) zoptymalizować
+  dobór/pobieranie źródeł i paczek; (4) zautomatyzować sprawdzony proces w CI/cron.
+  Pracować etapami, bez jednoczesnej przebudowy wszystkiego.
+- Preferencja „Zezwalaj na przekraczanie granic”, niezależna od szutru. Propozycja
+  zachowania zaakceptowana jako kierunek: wyłączona ogranicza trasę do kraju startu;
+  meta/via poza nim wymaga jasnego komunikatu o włączeniu opcji. Włączona pozwala
+  wykorzystać sąsiednie kraje dla ciekawszej trasy/pętli, bez wymuszania przekroczenia.
+  Wymagane odpowiednie paczki; podsumowanie powinno pokazywać odwiedzane kraje.
+  Wartość domyślną i szczegóły UI ustalić podczas wdrażania — nie uzgodniono ich.
+- Potrzebne wiarygodne granice państw i sprawdzanie całych odcinków drogi, nie tylko
+  końcowych węzłów/pinezek: segment może przekroczyć granicę i wrócić między punktami.
+  Zaplanować reprezentację/metadane kraju, także przy wirtualnych punktach, via
+  i pętlach, bez dodatkowego kosztu dla nieużywanych funkcji. Nie wywodzić kraju
+  z nazwy paczki ani nie obiecywać legalnej dostępności przejścia granicznego na
+  podstawie samego dopuszczenia przekroczenia; zachować politykę dostępu motocykla.
+- Optymalizacja danych: odróżniać przycinanie gotowych paczek od ograniczania
+  transferu surowych PBF. Obecny builder już filtruje kategorie/obiekty i bbox,
+  zachowując całe geometrie potrzebnych dróg. Docelowo ciaśniejszy obszar zamiast
+  szerokiego prostokąta 48/12/56/26, z zachowaniem przydatnych dróg za granicą.
+  Powiązać to ze zmianą kontroli pokrycia/doboru danych: brak odległego narożnika
+  bbox nie powinien blokować poprawnej trasy. Nie deklarować fikcyjnego pełnego
+  pokrycia i nie traktować faktycznego braku dróg jako dowodu kompletności.
+- Dobierać mniejsze spójne wyciągi źródłowe, ograniczać ponowne pobieranie,
+  wykorzystywać lokalny cache i wznowienie. W aplikacji rozwijać dobór potrzebnych
+  wspólnych paczek do obszaru trasy, kontrolę spójnego wydania i bezpieczne
+  aktualizacje zestawu. Nadal offline routing i brak rosyjskich serwerów.
+- Automatyzacja po sprawdzeniu procesu: skrypt uruchamiany ręcznie lub przez
+  CI/cron, przypięty snapshot, weryfikacja źródeł, generowanie, walidacja SHA,
+  pokrycia i tras przez granice paczek/państw, raport rozmiarów oraz zasobów.
+  Publikować niezmienne releases/<id>/, katalog dopiero po udanym uploadzie
+  i weryfikacji; przy błędzie zachować działające wydanie, przewidzieć rollback,
+  retencję i sprzątanie cache. Sekrety publikacji wyłącznie po stronie procesu,
+  nie w aplikacji ani repo. Dobrać runner/miejsce robocze do zmierzonych kosztów.
+  Nie wybrano jeszcze platformy CI, harmonogramu ani nie autoryzowano tworzenia
+  cyklicznej automatyzacji czy automatycznej publikacji do R2 w tej sesji.
+
+
+## Niezależne prace w czasie pobierania — dobór paczek i ręczne CI
+
+- Użytkownik polecił pracować nad etapami niezależnymi od pobierania. Bieżącego
+  workera nie zatrzymywano ani nie zmieniano jego źródeł/zakresu.
+- Dodano geometryczny RoadPackSelector: przecięcia bbox, wspólne ID bez duplikacji,
+  odjęcie pokrycia już zainstalowanych pakietów (także starszego pełnego Beskidy),
+  brakujące pliki i rozmiar, sprawdzenie sumy obszarów przez RoadPackReader.covers.
+  Wykrywa luki zamiast ufać zewnętrznemu bbox. Styk bez dodatniej powierzchni nie
+  wymaga sąsiedniej paczki. To dobór plików do dotychczasowego bbox, nie zmiana
+  routingu ani nowe pokrycie/corridor clipping. Nie jest optymalnym set-cover dla
+  dowolnych nakładających się alternatywnych paczek; docelowy katalog siatki go nie wymaga.
+- UI „Dobierz dane do aktualnej trasy”: bierze start/meta/via lub LoopPlan.bounds,
+  podaje braki/MB i przycisk pobrania tylko potrzebnych plików. Jeśli lokalne dane
+  już pokrywają trasę, działa bez pobrania katalogu. Jeśli nie, lista pobierana
+  jawnie po kliknięciu; brak pokrycia katalogu nie uruchamia niepełnego pobierania.
+  Nierozstrzygnięte nazwy punktów wymagają wyboru pozycji z mapy/wyszukiwania.
+- Generowanie offline sprawdza cached bounds przed odczytem/budową grafu. Przy
+  brakach kieruje do doboru paczek i pokazuje sekcję sugestii, nie pobiera sieciowo.
+  Prefiltr nie zastępuje późniejszej walidacji plików i zgodności źródeł.
+- Przygotowano manual-only .github/workflows/road-pack-tools.yml (workflow_dispatch),
+  Python3.12 i akcje checkout/setup-python v7 sprawdzone w oficjalnych repozytoriach.
+  Contents read, bez sekretów/publikacji/cron/dużych pobrań; uruchamia izolowane
+  testy skryptów i committed planu. Nie uruchomiono go w GitHub i nie skonfigurowano
+  cyklicznej automatyzacji. YAML sprawdzony lokalnym parserem. Pełny CI/cron nadal
+  po realnych pomiarach i wyborze runnera, nie deklarować gotowej publikacji.
+- Dodano8 testów JVM selektora (granice, luki, wspólne refs, stare pełne dane,
+  częściowe pokrycie poza katalogiem, via i loop-envelope, invalid bounds) i2Python
+  walidacji committed grid/source config. 259 JVM +18Python, assembleDebug przeszły.
+  APK zaktualizowane w paczki-testowe/app-debug.apk. UI wymaga testu telefonu.
+
+## Granice — uzgodniony etap podstawy (2026-12-01)
+
+- Po uwadze użytkownika nie rozszerzać samodzielnie zakresu etapów. Użytkownik
+  zaakceptował teraz dane/format granic i izolowane testy, bez przełącznika
+  i bez zmiany wyników routingu. Bieżące generowanie paczek pozostawiono w spokoju.
+- Dodano niezależny moduł borders: pierścienie DoubleArray, otwory, multipolygony,
+  klasyfikacja punktu i całego odcinka (przecięcia i przedziały, nie tylko końce).
+  Kontakt z granicą osobno, nieznany kraj i niejednoznaczny kraj startu jawnie.
+- CountryBoundaryReader: własny strumieniowy JSON schema1 z wymaganym source,
+  snapshot i limitami znaków/państw/pierścieni/wierzchołków. Nie jest GeoJSON.
+  Producent odpowiada za pełną topologię; czytnik sprawdza strukturę i podstawy.
+- NIE ma jeszcze rzeczywistych granic OSM ani aktywnego ograniczenia routingu.
+  Docelowo admin_level2, możliwie zgodny snapshot; bbox wyciągów nie jest granicą.
+  Potrzebne kompletne relacje, walidacja, pomiary i indeks przed podłączeniem do
+  grafu. Drogi graniczne/obszary sporne i domyślna wartość opcji do ustalenia.
+- Szczegóły kontraktu i dalszych kroków: docs/BORDERS.md. Nie deklarować funkcji
+  gotowej do użycia w UI. 16 nowych testów syntetycznych offline; suite i assemble
+  przeszły z --offline --max-workers=2. Nie testowano jeszcze realnych granic.
+
+## Paczki zakończone; rzeczywista granica Polski i Schengen (2026-12-01)
+
+- Proces produkcyjny zakończył się pomyślnie: 23 źródła, 5999046 roboczych dróg,
+  112 paczek /16 regionów, 1173667096 B; androidVerification=passed. Referencja
+  nadal 4428 punktów /100.58715812394955 km. Pliki w paczki-testowe/r2-production-upload.
+  Użytkownik odkłada upload; NIC nie publikować do R2 bez polecenia.
+- Następny uzgodniony etap wykonany lokalnie: build_boundaries.py wyciąga pełną
+  relację państwa admin_level2, trzy filtrowane przebiegi PBF bez pełnego indeksu
+  węzłów. Braki dróg/węzłów, otwarte/rozgałęzione pierścienie i błędna topologia
+  są błędem. Shapely2.0.7 w oddzielnym requirements-boundaries.txt; bez naprawiania
+  i upraszczania granic. Ręczne CI uwzględnia zależności i nowe testy, bez publikacji.
+- Polska: relacja49715 v1333, 1611 dróg, 68069 węzłów /68070 pozycji zamkniętego
+  pierścienia, 1596528B. Dane+raport+README: paczki-testowe/granice-polska/.
+  Topologia poprawna; zawiera obszar morski (23 ways maritime=yes). Snapshot
+  2026-11-30T21:26:17Z i SHA źródła zgodne z manifestem paczek drogowych.
+- Wykryto koszt liniowej klasyfikacji: cała referencja 4427 odcinków ~13.85s JVM.
+  Dodano ograniczony pamięciowo indeks pasów szerokości geograficznej (1024 pasy,
+  primitive IntArray, <=max(4096,8*edges) refs; patologiczne długie krawędzie wracają
+  do jednego pasa). Oryginalna geometria bez zmian. Identyczny test po indeksie
+  ~47.4ms; odczyt ~128ms. Nie są to pomiary Android RAM/czasów telefonu.
+- Opcjonalny task :app:checkCountryBoundaries, JVM heap256m, bez sieci, sprawdza
+  realne dane i całą trasę. Wyłączony ze zwykłej suite. Zwykła suite276 testów,
+  real-data check i assembleDebug przeszły;25Python również. APK skopiowane ponownie.
+- Korekta użytkownika: Schengen ważniejsze niż UE. Planować DWA niezależne
+  przełączniki: przekraczanie granic WEWNĄTRZ SCHENGEN oraz POZOSTAŁYCH granic
+  (zewnętrznych Schengen i między państwami spoza strefy). Domyślne wartości
+  nieuzgodnione. UE ewentualnie informacyjne. Metadata członkostwa oddzielnie
+  od OSM geometrii: plans/travel-areas-2026-12-01.json; sprawdzone źródła EU/Council,
+  27UE/29Schengen. To plan/rejestr kontrolny, nie jest konsumowany przez Android.
+  Nie mylić członkostwa z brakiem czasowych kontroli ani legalnością przejścia.
+- Nadal brak aktywnej polityki granic/przełączników; brak geometrii sąsiadów
+  i brak identyfikacji państwa poza PL. Przed integracją dalsze geometrie/statusy,
+  jawne zasady styczności/obszarów spornych, snap-fragmenty/via/pętle oraz pomiary
+  telefonu. Czytnik i indeks nie są jeszcze wywoływane w normalnym generowaniu GPX.
+
+## Aktywna opcja Schengen — jeden przełącznik (2026-12-01)
+
+- Użytkownik zawęził zakres: JEDEN przełącznik z adnotacją Schengen, bez opcji
+  pozostałych granic. Zastępuje wcześniejszy plan dwóch kontrolek i wariant UE.
+- Wdrożono „Zezwalaj na przekraczanie granic w Schengen”, domyślnie false.
+  Wyłączone: kraj startu. Włączone: suma PL/DE/CZ/SK/LT, w zakresie dostępnych
+  danych drogowych. Nie całe Schengen. RU/BY/UA nadal wykluczone. VM przetrwa
+  obrót, zmiana opcji unieważnia wynik, reset formularza wyłącza opcję.
+- App assets borders: pięć pełnych geometrii admin_level2, łącznie10467197B JSON
+  przed kompresją APK. Snapshot wszystkich zgodny:2026-11-30T21:26:17Z.
+  PL68k pozycji, CZ125k, SK43k, LT50k, DE159k. Każda przechodzi walidację pełnych
+  odwołań/topologii, żadnego upraszczania/napraw. SHA/proweniencja/ODbL w manifest
+  i README.txt. To małe geometrie państw wymagane przez aplikację, nie road packs.
+- PL/CZ/SK/LT z lokalnych pełnych PBF. Niemieckie regionalne PBF były niekompletne
+  dla kraju. Historyczne Overpass.de odrzucenie406, coffee504/timeout, dreselbrak
+  attic. Udało się pobrać kompletną bieżącą geometrię dresel (metadata i out geom),
+  a timestamp bazy okazał się DOKŁADNIE zgodny z Nov30. Nie udawać historycznego
+  odczytu. convert_boundary_overpass.py tworzy geometrię PBF+raport proweniencji,
+  build_boundaries.py --provider ovp.dresel.systems sprawdza i eksportuje DE.
+  Zapytanie zapisywane w plans/germany-boundary.overpass; przy kolejnym pobraniu
+  timestamp trzeba ponownie sprawdzić. Żadnych rosyjskich serwerów.
+- CountryBoundaryAssets.policy ładuje z assets, BEZ HTTP. Dla startu wewnątrz PL
+  i false czyta tylko PL; true wczytuje5. Dane/cache per generacja, nie globalne.
+  Przy błędzie geometrii brak nieograniczonego fallbacku. Pin start/meta/via jest
+  sprawdzany przed przygotowaniem dróg; start na wspólnej granicy z false wymaga
+  doprecyzowania kraju. Dotknięcie/jazda po granicy bez wyjazdu dopuszczona.
+- SchengenBorderPolicy filtruje całe segmenty w countDegrees OsmRoadGraph, wynik
+  zapamiętany w tymczasowym BitSet i stosowany przy budowaniu obu kierunków.
+  Raz na segment, bez ponownej klasyfikacji w drugim przebiegu, null nie alokuje
+  BitSet dla dotychczasowych niskopoziomowych użytkowników API/testów. A*, snap,
+  adaptacja via i pętla dostają już ograniczony graf. Fragmenty snap po dozwolonych
+  krawędziach; wynik dodatkowo sprawdzany. Oba źródła dróg (HTTP/cache/paczki)
+  podlegają tej samej polityce; format/cache drogowe niezmienione.
+- Dla wydajności policy ma ograniczony cache16384 komórek0.05°. Jednolita komórka
+  dopiero po wykluczeniu KAŻDEGO odcinka granicy w całym bbox, także enklaw
+  schowanych wewnątrz. Nie test samych rogów. Mieszane/niepewne komórki i segmenty
+  pomiędzy komórkami używają dokładnej geometrii. Test przeciw dokładnej metodzie
+  i test maleńkiej enklawy przeszły. Granica nie jest upraszczana ani buforowana.
+- Walidacja:286 zwykłych JVM +5 real-data (PLreferencja i przekroczenia PL-DE/CZ/SK/LT),
+  27Python; assembleDebug przeszły. Referencja4428 punktów/100.58715812394955km.
+  JVM/heap256m: graf z polityką~732ms, odczyt PL~133ms, sprawdzenie4427 odcinków
+  ~20ms (JIT/cache zależne). Nie są to pomiary Android RAM/czasów telefonu.
+  APK zaktualizowane w paczki-testowe/app-debug.apk; UI/RAM telefonu do testu użytkownika.
+- Dane Schengen nie oznaczają braku czasowych kontroli ani czynnego/legalnego
+  przejścia. Nie rozwijamy teraz przejść zewnętrznych. UE tylko informacyjnie.
+  Plany travel-areas zaktualizowano na jeden plannedControl.
+- Paczek drogowych NIE publikowano do R2; zgodnie z poleceniem pozostają lokalne.
+
+## Porządek repo przed commitem (2026-12-03)
+
+- Użytkownik potwierdził upload wydania drogowego do R2 (nie weryfikowano teraz
+  zdalnie), następnie poprosił o wykluczenie zbędnych wygenerowanych plików z Git.
+- .gitignore ignoruje *.gpxroads i częściowe pobrania, z wyjątkiem małych fixture
+  app/src/test/resources/roadpacks/*.gpxroads, potrzebnych do izolowanych testów.
+- Ignorowane całe paczki-testowe/r2-upload i r2-production-upload (także generowane
+  katalogi JSON), oraz robocze *.json w paczki-testowe/granice-polska. Dokumenty
+  i README pozostają do wersjonowania. .artifacts/PBF/APK były już ignorowane.
+- git rm --cached wykonano WYŁĄCZNIE dla paczki-testowe/beskidy-test.gpxroads;
+  plik pozostał na dysku. Usunięcie z repo jest staged do następnego commita.
+  Nie kasowano danych lokalnych, nie przepisywano historii i nie robiono commita.
+- Zasoby app/src/main/assets/borders pozostają w repo — wymagane przez aplikację.
+  Sprawdzono reguły ignorowania, obecność plików i zachowanie obu fixture testowych.

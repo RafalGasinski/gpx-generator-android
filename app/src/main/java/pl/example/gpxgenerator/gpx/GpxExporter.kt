@@ -3,7 +3,6 @@ package pl.example.gpxgenerator.gpx
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Environment
 import androidx.core.content.FileProvider
 import pl.example.gpxgenerator.generator.RouteCandidate
 import java.io.File
@@ -84,13 +83,11 @@ $trkptXml
         return Pair(file, uri)
     }
 
-    fun saveGpxToPublicDownloads(context: Context, candidate: RouteCandidate, fileName: String = "trasa_motocyklowa.gpx"): File {
-        val gpxContent = exportToGpxString(candidate)
-        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.cacheDir
-        val dir = File(baseDir, "Trasy_GPX").apply { mkdirs() }
-        val file = File(dir, fileName)
-        file.writeText(gpxContent, Charsets.UTF_8)
-        return file
+    /** URI returned by ACTION_CREATE_DOCUMENT, so the file is accessible outside app storage. */
+    fun writeGpxDocument(context: Context, candidate: RouteCandidate, uri: Uri) {
+        val output = context.contentResolver.openOutputStream(uri, "wt")
+            ?: throw java.io.IOException("Nie można otworzyć wybranego pliku do zapisu")
+        output.bufferedWriter(Charsets.UTF_8).use { it.write(exportToGpxString(candidate)) }
     }
 
     fun shareGpxFile(context: Context, uri: Uri, title: String = "Udostępnij trasę GPX") {

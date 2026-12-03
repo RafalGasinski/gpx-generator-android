@@ -1,0 +1,37 @@
+name: Validate road-pack tools
+
+# Manual validation only. No country downloads, schedule or R2 publication.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: road-pack-tools-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: |
+            tools/road_packs/requirements.txt
+            tools/road_packs/requirements-boundaries.txt
+      - name: Install build dependencies
+        run: python -m pip install -r tools/road_packs/requirements-boundaries.txt
+      - name: Run isolated builder and plan tests
+        env:
+          OSMIUM_POOL_THREADS: '1'
+          OSMIUM_MAX_WORK_QUEUE_SIZE: '2'
+          OSMIUM_MAX_INPUT_QUEUE_SIZE: '2'
+          OSMIUM_MAX_OSMDATA_QUEUE_SIZE: '2'
+        run: python -m unittest discover -s tools/road_packs -p 'test_*.py'

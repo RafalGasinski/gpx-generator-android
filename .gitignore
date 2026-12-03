@@ -45,3 +45,20 @@ intellij.xml
 __pycache__/
 *.osm.pbf
 .venv-road-packs/
+
+# Production data build runtime status/logs
+paczki-testowe/generowanie-polski.json
+paczki-testowe/generowanie-polski.json.part
+paczki-testowe/generowanie-polski.log
+
+# Generated road data stays on disk / R2, not in the source repository.
+*.gpxroads
+*.gpxroads.part
+# Small synthetic fixtures are required by the offline unit tests.
+!/app/src/test/resources/roadpacks/*.gpxroads
+
+# Upload bundles include generated catalogs as well as binary packs.
+/paczki-testowe/r2-upload/
+/paczki-testowe/r2-production-upload/
+# Working boundary exports duplicate the runtime assets. Keep their README.
+/paczki-testowe/granice-polska/*.json

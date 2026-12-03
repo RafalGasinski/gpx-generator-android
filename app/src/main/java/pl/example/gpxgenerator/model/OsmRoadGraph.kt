@@ -58,27 +58,30 @@ class OsmRoadGraph(
             "sand", "mud", "pebblestone", "woodchips"
         )
 
-        fun build(responseData: OverpassResponseData, preferences: RoutePreferences): OsmRoadGraph =
-            buildGraph(responseData, preferences, consumeNodes = false, includeRoadbookMetadata = true)
+        fun build(responseData: OverpassResponseData, preferences: RoutePreferences,
+                  segmentAllowed: ((GeoPoint, GeoPoint) -> Boolean)? = null): OsmRoadGraph =
+            buildGraph(responseData, preferences, consumeNodes = false, includeRoadbookMetadata = true, segmentAllowed)
 
         /** Only callers owning the downloaded/read dataset may release its source node map. */
         internal fun buildOwned(responseData: OverpassResponseData, preferences: RoutePreferences,
-                                includeRoadbookMetadata: Boolean = false): OsmRoadGraph =
-            buildGraph(responseData, preferences, consumeNodes = true, includeRoadbookMetadata = includeRoadbookMetadata)
+                                includeRoadbookMetadata: Boolean = false,
+                                segmentAllowed: ((GeoPoint, GeoPoint) -> Boolean)? = null): OsmRoadGraph =
+            buildGraph(responseData, preferences, consumeNodes = true, includeRoadbookMetadata = includeRoadbookMetadata, segmentAllowed)
 
         private fun eligibleCost(way: pl.example.gpxgenerator.network.OsmWay, preferences: RoutePreferences): Double? =
             if (way.motorcycleAccess == MotorcycleAccess.ALLOWED)
                 calculateCostMultiplier(way.highwayType, way.surface, preferences) else null
 
-        private data class Degrees(val counts: IntArray, val order: IntArray)
+        private data class Degrees(val counts: IntArray, val order: IntArray, val admitted: java.util.BitSet?)
 
         /** Separate scope releases the temporary key-order map before allocating graph edges. */
         private fun countDegrees(nodes: CompactLongMap<GeoPoint>, responseData: OverpassResponseData,
-                                 preferences: RoutePreferences): Degrees {
+                                 preferences: RoutePreferences, segmentAllowed: ((GeoPoint, GeoPoint) -> Boolean)?): Degrees {
             RouteMemoryBudget.check("liczniki krawędzi", nodes.slotCapacity * 4L)
             val counts = IntArray(nodes.slotCapacity)
             // Same capacity, keys and insertion order as the former adjacency HashMap.
             val keyOrder = HashMap<Long, Unit>(nodes.size)
+            val admitted = segmentAllowed?.let { java.util.BitSet() }
             var segments = 0
             for (way in responseData.ways) {
                 if (eligibleCost(way, preferences) == null) continue
@@ -87,6 +90,8 @@ class OsmRoadGraph(
                     val a = way.nodeIds[i]; val b = way.nodeIds[i + 1]
                     val aSlot = nodes.slotOf(a); val bSlot = nodes.slotOf(b)
                     if (aSlot < 0 || bSlot < 0) continue
+                    if (segmentAllowed != null && !segmentAllowed(nodes.getValue(a), nodes.getValue(b))) continue
+                    admitted?.set(segments - 1)
                     if (way.direction != WayDirection.REVERSE) { counts[aSlot]++; keyOrder.putIfAbsent(a, Unit) }
                     if (way.direction != WayDirection.FORWARD) { counts[bSlot]++; keyOrder.putIfAbsent(b, Unit) }
                 }
@@ -94,30 +99,32 @@ class OsmRoadGraph(
             val order = IntArray(keyOrder.size)
             var index = 0
             for (id in keyOrder.keys) order[index++] = nodes.slotOf(id)
-            return Degrees(counts, order)
+            return Degrees(counts, order, admitted)
         }
 
-        private data class EdgeStorage(val order: IntArray, val lists: Array<List<OsmGraphEdge>?>)
+        private data class EdgeStorage(val order: IntArray, val lists: Array<List<OsmGraphEdge>?>,
+                                       val admitted: java.util.BitSet?)
 
         /** Drop degree counters before edge objects are created. */
         private fun allocateEdgeLists(nodes: CompactLongMap<GeoPoint>, responseData: OverpassResponseData,
-                                      preferences: RoutePreferences): EdgeStorage {
-            val degrees = countDegrees(nodes, responseData, preferences)
+                                      preferences: RoutePreferences, segmentAllowed: ((GeoPoint, GeoPoint) -> Boolean)?): EdgeStorage {
+            val degrees = countDegrees(nodes, responseData, preferences, segmentAllowed)
             RouteMemoryBudget.check("listy krawędzi", nodes.slotCapacity * 8L + degrees.order.size * 40L)
             val lists = arrayOfNulls<List<OsmGraphEdge>>(nodes.slotCapacity)
             for (slot in degrees.order) lists[slot] = ArrayList<OsmGraphEdge>(degrees.counts[slot])
-            return EdgeStorage(degrees.order,lists)
+            return EdgeStorage(degrees.order,lists,degrees.admitted)
         }
 
         private fun buildGraph(responseData: OverpassResponseData, preferences: RoutePreferences,
-                               consumeNodes: Boolean, includeRoadbookMetadata: Boolean): OsmRoadGraph {
+                               consumeNodes: Boolean, includeRoadbookMetadata: Boolean,
+                               segmentAllowed: ((GeoPoint, GeoPoint) -> Boolean)?): OsmRoadGraph {
             // Freeze BEFORE edges exist; owned sources can then release boxed IDs/map nodes.
             val nodes = CompactLongMap(responseData.nodes)
             if (consumeNodes && responseData.nodes is HashMap<*, *>) {
                 @Suppress("UNCHECKED_CAST")
                 (responseData.nodes as MutableMap<Long, GeoPoint>).clear()
             }
-            val storage = allocateEdgeLists(nodes,responseData,preferences)
+            val storage = allocateEdgeLists(nodes,responseData,preferences,segmentAllowed)
             val lists = storage.lists
             val roundabouts = if (includeRoadbookMetadata) java.util.Collections.newSetFromMap(
                 java.util.IdentityHashMap<OsmGraphEdge, Boolean>()) else null
@@ -130,6 +137,7 @@ class OsmRoadGraph(
                 val costMult = eligibleCost(way, preferences) ?: continue
                 for (i in 0 until way.nodeIds.size - 1) {
                     if (segments++ and 1023 == 0) RouteMemoryBudget.check("budowanie krawędzi grafu", 256 * 1024L)
+                    if (storage.admitted != null && !storage.admitted[segments - 1]) continue
                     val a = way.nodeIds[i]; val b = way.nodeIds[i + 1]
                     val pointA = nodes[a] ?: continue
                     val pointB = nodes[b] ?: continue

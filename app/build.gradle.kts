@@ -62,7 +62,7 @@ dependencies {
 
 // Keep real-data profiling opt-in; the normal unit suite stays small and network-independent.
 tasks.withType<Test>().configureEach {
-    if (name == "testDebugUnitTest") exclude("**/RoadMemoryProfile.class", "**/LocalRoadRoutingCheck.class")
+    if (name == "testDebugUnitTest") exclude("**/RoadMemoryProfile.class", "**/LocalRoadRoutingCheck.class", "**/ProductionRoadPackCheck.class", "**/CountryBoundaryCheck.class")
 }
 tasks.register<Test>("profileRoadMemory") {
     group = "verification"
@@ -90,6 +90,37 @@ tasks.register<Test>("checkLocalRoadRouting") {
     include("**/LocalRoadRoutingCheck.class")
     systemProperty("road.check.pack", rootProject.file("paczki-testowe/beskidy-test.gpxroads").absolutePath)
     maxHeapSize = providers.gradleProperty("roadCheckHeap").orElse("256m").get()
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+}
+
+
+// Runs only after production files exist; no downloads and no emulator.
+tasks.register<Test>("checkProductionRoadRouting") {
+    group = "verification"
+    val unit = tasks.named<Test>("testDebugUnitTest")
+    testClassesDirs = unit.get().testClassesDirs
+    classpath = unit.get().classpath
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    include("**/ProductionRoadPackCheck.class")
+    systemProperty("road.production.root", rootProject.file("paczki-testowe/r2-production-upload").absolutePath)
+    maxHeapSize = "256m"
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+}
+
+// Optional classification of actual OSM country geometry; no routing restrictions enabled.
+tasks.register<Test>("checkCountryBoundaries") {
+    group = "verification"
+    val unit = tasks.named<Test>("testDebugUnitTest")
+    testClassesDirs = unit.get().testClassesDirs
+    classpath = unit.get().classpath
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    include("**/CountryBoundaryCheck.class")
+    systemProperty("border.check.file", rootProject.file("paczki-testowe/granice-polska/pl-2026-11-30.boundaries.json").absolutePath)
+    systemProperty("border.check.assets", rootProject.file("app/src/main/assets/borders").absolutePath)
+    systemProperty("border.check.packs", rootProject.file("paczki-testowe/r2-production-upload").absolutePath)
+    maxHeapSize = "256m"
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
 }

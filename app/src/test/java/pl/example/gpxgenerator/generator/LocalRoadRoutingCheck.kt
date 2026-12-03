@@ -82,8 +82,34 @@ class LocalRoadRoutingCheck {
         println("Gravel roadbook: ${book.instructions.size} notes, ${book.instructions.count { it.surfaceNotice != null }} surface notices; ${graph.unpavedEdges.size} unpaved edges indexed")
     }
 
+    private fun checkSplitRelease(pack: File) {
+        val root = File(pack.parentFile,"r2-upload")
+        val catalog = pl.example.gpxgenerator.offline.packs.RoadPackCatalogCodec.parse(File(root,"catalog/regions.json").readText())
+        val files = catalog.packs.map { File(root,it.path) }.sortedBy { it.name }
+        assertEquals(3,files.size)
+        for (file in files) RoadPackReader.inspect(file,verifyContent = true)
+        val start = GeoPoint(49.9961,20.0358)
+        val end = GeoPoint(49.6892,19.2058)
+        val bounds = RoadBounds.around(start,end)
+        assertThrows(java.io.IOException::class.java) { RoadPackReader.read(listOf(files[1],files[2]),bounds) }
+        val data = RoadPackReader.read(files,bounds)
+        val graph = OsmRoadGraph.buildOwned(data.roads,RoutePreferences(allowGravel=false))
+        val route = RoadRoutePlanner.findPath(graph,start,end)
+        val reference = File(requireNotNull(pack.parentFile).parentFile,".artifacts/road-packs/beskidy-test-route.gpx")
+        val xml = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(reference)
+        val nodes = xml.getElementsByTagNameNS("http://www.topografix.com/GPX/1/1","trkpt")
+        val expected = (0 until nodes.length).map {
+            val node = nodes.item(it) as Element
+            GeoPoint(node.getAttribute("lat").toDouble(),node.getAttribute("lon").toDouble())
+        }
+        assertEquals(expected,route.path.pathPoints)
+        assertEquals(100.58715812394955,route.path.totalDistanceKm,0.0)
+        println("Three split packs: complete coverage, missing region rejected, ${expected.size} identical GPX points")
+    }
+
     @Test fun checkTownStopsAndSouthLoops() {
         val pack = File(requireNotNull(System.getProperty("road.check.pack")))
+        checkSplitRelease(pack)
         checkDefaultTrack(pack)
         checkGravelRoadbook(pack)
         checkTownRoute(pack)
