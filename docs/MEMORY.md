@@ -857,3 +857,153 @@ nieutwardzonych. To test JVM, nie pomiar pamięci telefonu.
   Nie kasowano danych lokalnych, nie przepisywano historii i nie robiono commita.
 - Zasoby app/src/main/assets/borders pozostają w repo — wymagane przez aplikację.
   Sprawdzono reguły ignorowania, obecność plików i zachowanie obu fixture testowych.
+
+## Regresja odczytu paczek produkcyjnych — poprawki (2026-12-03)
+
+- Użytkownik: domyślna trasa poprawna, maxRAM163MB, total54s, przygotowanie/odczyt
+  ~36s; w logu zagraniczne źródła. Potwierdził Schengen WYŁĄCZONE (domyślnie false).
+  Automatyzację wydań odkładamy do wyjaśnienia wydajności, nie optymalizujemy A*.
+- Lista zagranicznych URL była pełną metryką23 źródeł każdej paczki, nie listą
+  odczytywanych krajów. describe teraz jawnie opisuje metrykę wydania i snapshot,
+  nie drukuje23URL jako pozornych odczytów. Przy Schengen=false start wPL ładuje
+  tylko geometrię PL; to wyjaśnienie niezależne od problemu czasu odczytu dróg.
+- Potwierdzono duplikację na brzegach siatki: domyślna trasa wybiera4 paczki,
+  wcześniej24 tile reads /57.914357MB decoded /28.100088MB compressed, ale tylko
+  15 unikalnych fragmentów. Reader po udanym odczycie+SHA pomija identyczne tile
+  (x/y/version/bytes/counts/SHA), nadal dekoduje różne hashe i wykrywa konflikty.
+  Po zmianie15 reads /35.453912MB decoded /17.085331MB compressed,9 skipped.
+- MainActivity wybiera pliki na podstawie bounds już znanych RoadPackInfo przez
+  selectFilesForBounds; selected pliki nadal walidowane i sprawdzane pokrycie.
+  Nie otwiera już manifestów wszystkich zainstalowanych paczek przy generowaniu.
+- TileBinaryReader: okno64KiB i ByteBuffer big endian dla primitive reads,
+  zamiast DataInputStream per primitive/perbyte naART. Bez alokacji całego tile
+  do64MiB. Obliczenie whole-waybbox połączono z walidacjąrefs (identyczna selekcja).
+  Zachowane SHA/limity/UTF8/missing-node/conflict/roundabout/access checks.
+- Diagnostyka: manifestMs, tileReadMs (inflate+decode+SHA), mergeMs, inspectedFiles,
+  skippedDuplicateTiles. Osobny borderPreparationTimeMs i czas „Granice” wUI;
+  przygotowanie całkowite nadal obejmuje granice +odczyt. Brak zmiany routera,
+  polityki Schengen, formatu paczek ani publikacji/generowania nowego R2wydania.
+- Opcjonalny task profileRoadPackRead porównuje istniejące lokalne zestawy bez
+  sieci, heap256m, wyłączony z normalnej suite. Baseline: production112input/4selected
+  ~2237ms, legacy625ms. Po zmianach produkcja4input jako pierwszy pomiar~1224ms,
+  manifest66/decode798/merge346ms; warmed112input821ms; legacy556ms. Nie są to
+  pomiary telefonu i różnice JIT/cache nie pozwalają wywodzić czasu54s→konkretna
+  wartość. Globalne tile produkcyjne nadal zawierają dane spoza bbox (35MB vs
+  stare17.5MB), odrzucane wg dotychczasowego bboxway; nie maskować tej różnicy.
+- Produkcyjne dane końcowe566449 nodes/49869 ways; legacy565761/49809. Ta sama
+  referencja4428 punktów/100.58715812394955km w obu przypadkach. Testy5 granic,
+  zwykła suite i assembleDebug przeszły. Dodano3 testy: dedupidenticaltiles,
+  wybórplików/hints/coverage oraz długa geometria20000refs+UTF8 przez okna dekodera.
+- APK skopiowane do paczki-testowe/app-debug.apk. Dalszy krok: pomiar telefonu tej
+  samej domyślnej trasy bez Schengen, z nowym pełnym blokiem diagnostyki i RAM.
+  Dopiero wtedy kolejne optymalizacje /powrót do automatyzacji wydań.
+
+## Kolejny etap optymalizacji + dodatkowa prosta w GPX (2026-12-05)
+
+- Telefon po poprzednim etapie: RAMmax167MB, total28s, dane13s, graf7s,
+  snap5.5s, A*2s, decode/SHA8.5s, scalanie3.5s. Schengen domyślnie false.
+  Użytkownik doprecyzował: test-001 na telefonie działał podobnie jak pierwsza
+  paczka Beskidów, różnice nieistotne w jego obserwacji. Nie był to kontrolowany
+  benchmark, ale nie przypisywać samego podziału na3pliki dużej regresji.
+- Autoryzował dalszą optymalizację ku starym wynikom; A* bez zmian. Nie generowano
+  paczek na nowo ani nie zmieniano R2. Zachowano poprzednie niecommitowane zmiany.
+- TileNodeTable: tymczasowe współrzędne w LongArray/IntArray, bez HashMap węzłów,
+  boxed Long kluczy, Entry i GeoPoint dla każdego odkodowanego węzła. GeoPoint
+  tworzony dopiero przy pierwszym dodaniu do końcowego zestawu; konflikty nadal
+  sprawdzane. Bbox drogi liczony z surowychE7 i przeliczony identycznym /1e7 do
+  porównań z dotychczasowym bbox. Limity/SHA/UTF8/ID/błędy zachowane. Capacity z
+  zapasem dla pustego slotu, zadeklarowany rozmiar i duplikaty pilnowane.
+- PrimitiveNodeIds/nodeIdAt daje dostęp do IDbez opakowaniaLong w gorących pętlach
+  grafu/scalania; zwykłe List<Long> zHTTP/testów nadal działają. Zachowano kontrakt
+  List i pełne64bitIDs. Graf wykorzystuje znalezione sloty CompactLongMap ponownie,
+  bez powtarzaniahashlookup. graph.point utrzymuje primitiveLong get podczas snap,
+  z fallback doMap dla grafów testowych. Algorytm rzutowania/kolejność/remisy iA*
+  bez zmian. Nie zmieniano keyOrder HashMap, aby zachować deterministyczne wyniki.
+- graphSegmentFilter skanuje obwiednię WSZYSTKICH rzeczywistych węzłów po odczycie,
+  nie bbox zapytania. Dopiero gdy uniformBox dowodzi braku JAKIEGOKOLWIEK segmentu
+  granicy w całej obwiedni i wnętrza dozwolonego terenu, zwraca null: brak callback
+  per krawędź/BitSet. Przy granicach/enklawach/niepewności pozostaje dokładny filter.
+  Wyjście i powrót pomiędzy końcami nadal blokowane. Default realdata=true.
+  W UI diagnostyki „Granice grafu: cały obszar dozwolony” lub kontrola odcinków.
+- Użytkownik zgłosił dodatkową prostą start-meta w GPX. Przyczyna: obok trk był
+  rte z samych punktów Start/Via/Meta. Usunięto cały rte/rtept; zostaje jeden
+  trk/trkseg ze wszystkimi punktami i osobne wpt ze znacznikami. Wszystkie kanały
+  eksportu używają tego samego GpxExporter. Stare wyeksportowane pliki wymagają
+  ponownego eksportu. Nie twierdzić, że przetestowano ręcznie import w DMD2/Locus.
+- 296 zwykłych JVM +1profile +5realboundaries +checkLocalRoadRouting i assembleOK.
+  Pełne listy4428 GPXpunktów produkcji/legacy/wybranychplików identyczne, nie tylko
+  długość100.58715812394955km. LocalRoadRoutingCheck potwierdził też XML GPX vs
+  historyczna referencja, via/pętle/roadbook. TestyGraphProof obejmują enklawę
+  wewnątrz obwiedni i pełną geometrię wychodzącą poza bboxrequest.
+- Ostatni pomiar JVM: read selected4~1168ms (manifest49/decode732/merge374),
+  warmed all112~722ms; legacy498ms. Poprzedni pierwszy pomiar1224ms, więc nie
+  deklarować dużej dodatkowej poprawy samego odczytu naJVM ani konkretnych czasów
+  Androida. Graph defaultwithproof~695ms, snap profilu509ms (warmed290ms).
+  Efekt alloc/GC naART i RAM wymagają nowego telefonu. JVM heap256m, lokalny
+  rozbudowany check zmierzył~226.5MiB zXML/roadbook itp., nie porównywać z167MB
+  telefonu jako pamięci samego routingu. Brak wymuszonego GC.
+- APK skopiowane do paczki-testowe/app-debug.apk. Dalszy krok: pomiar tych samych
+  etapów na telefonie +ponowny eksport GPX i sprawdzenie integracji. Nie obiecywać
+  powrotu do11s bez pomiarów. Automatyzacja aktualizacji nadal odłożona.
+
+## Telefon po kompaktowych węzłach i dowodzie obszaru grafu (2026-12-05)
+
+- Użytkownik podał: maxRAM147MB, total18s, przygotowanie9s, granice0.6s,
+  graf4s, snap3.5s, A*1.5s; odczyt8.4s, decode/SHA6s, merge2.3s.
+  Rozbicie spójne: granice+odczyt=9s, graf+snap+A*=9s. Pozostałe~0.1s
+  odczytu to różnica zaokrągleń/pozostałe czynności, nie przypisywać konkretnej
+  fazie bez jej pomiaru. Kontekst: kontynuacja testu domyślnej trasy bez Schengen;
+  w tej wiadomości nie potwierdził ponownie ustawień ani ponownego eksportu GPX.
+- Poprzedni pomiar telefonu:167MB/28s/dane13s/graf7s/snap5.5s/A*2s.
+  Obserwowane spadki: total~36%, maxRAM~12%, przygotowanie~31%, graf~43%,
+  snap~36%. To kolejne ręczne próby, nie kontrolowany benchmark; A*nie zmieniano,
+  jego różnicy2→1.5s nie przypisywać zmianie algorytmu.
+- Efekt optymalizacji potwierdzony telefonem, bliżej historycznych~11s. Nadal
+  największy koszt to8.4s odczytu, w tym6s decode/SHA i2.3s merge. Nie obiecywać
+  zejścia do11s bez dalszych pomiarów. RAM147MB nie jestPSS ani gwarantowanym
+  absolutnym szczytem. Brak nowego potwierdzenia importu poprawionego GPX.
+
+## Dalsze odchudzenie dekodowania/scalania (2026-12-05)
+
+- Użytkownik polecił kontynuować obszar6s decode/SHA +2.3s merge przy ostatnim
+  pomiarze18s total/147MB. Nie zmieniano A*, polityki trasy ani danych wR2.
+- readTile zachowuje zweryfikowane odwołania jako IntArray slotów TileNodeTable,
+  nie LongArray ID. Scalanie używa idAt(slot), bez ponownego tile.slotOf(id).
+  Pełne OsmWay/PackedNodeIds(LongArray) powstaje dopiero dla drogi, której nie ma
+  jeszcze w wyniku. Duplikat porównywany po WSZYSTKICH polach (ID/kategoria/
+  nawierzchnia/kierunek/access/rondo/liczba i kolejność nodeIDs), bez kopii drogi.
+- TileNodeTable.firstMerge używa BitSet per tile: każdy slot w tym fragmencie jest
+  scalany/porównywany z globalną mapą tylko raz. Koordynaty istniejącego ID są
+  niezmienne; duplikat ID w tile jest nadal błędem. Każdy NOWY tile ma świeży
+  BitSet, więc konflikty współrzędnych między fragmentami nadal wykrywane.
+- Default15tile:588942 sprawdzenia węzłów,57652 powtórne refs pominięte,852 drogi
+  już w wyniku. Final566449nodes/49869ways bez zmian; te same wszystkie4428punkty
+  GPX i100.58715812394955km. Limity pokrycia/rozmiarów i pełne SHA zachowane.
+- SurfaceTagDecoder per read: bounded256 slotów, współdzielone ASCIIStrings
+  dla powtarzanych tagów, bez nowych CharsetDecoder/CharBuffer per road.
+  Wspólny bufor1024B; kolizje sprawdzają CAŁĄ zawartość, nie sam hash.
+  Unicode idzie przez resetowany strict UTF8decoder REPORT, brak zastępowania
+  wadliwych bajtów. Brak globalnego cache i współdzielenia między wątkami.
+- Uproszczono prywatne formatowanie SHAdohex (bez Formatter) i sprawdzenie64
+  znaków0-9a-f (bez nowegoRegex per wywołanie), identyczny dopuszczalny zbiór.
+- Dodano testy konfliktów kategoria/direction/access/rondo/surface/nodeorder,
+  brakującego node również na odrzuconej wg bbox drodze; test20krefs potwierdza
+  pomijaniepowtórek.3 testyUTF8pool: kolizjeAa/BB, exactUnicode/prefixbufora,
+  złyUTF8 i limit. Całość301 zwykłych JVM +profile +5granice +localrouting +buildOK.
+- JVM final pierwszy read4packs~1074ms (manifest48/decode632/merge383), poprzedni
+  pierwszy1168ms (49/732/374). RóżniceJIT/cache iGC, więc niewielka obserwowana
+  poprawa, BEZ obietnicy analogicznej poprawy telefonu iRAM. Wcześniejszy etap
+  slots-only dał1059ms, nie przypisywać poolowi pewnego przyspieszenia scalania.
+  Warmed112input779ms, legacy368ms. Nadal35.45MB decoded vs17.51MB legacy.
+- Localcheck: wszystkie4428 GPXpkt/dystans identyczne,5rond/63notatkiroadbook,
+  gravel83notatki/3surface notices, pętle/via bez zmian. JVM rozszerzony check
+  sampler237.44MiB/256 zXML/roadbook; nie jest toRAM telefonu, nie wnioskować
+  spadku rzeczywistego maksimum. Potrzebny nowy pomiar naART.
+- APK skopiowane do paczki-testowe/app-debug.apk. Brak commita i publikacjiR2.
+  Kolejny krok: userpowtarza defaultbezSchengen i podaje nowe czasy/RAM.
+
+## Pomiar na telefonie po optymalizacji odczytu paczek (2026-12-06)
+
+- Czas łączny spadł z 18 do 15 s. Odczyt fragmentów wraz z dekompresją, dekodowaniem i SHA-256 zajął 3,5 s (poprzednio 6 s). Użytkownik potwierdził przecinek dziesiętny. Scalanie zajęło 2,0 s (poprzednio 2,3 s). Te dwa etapy razem skróciły się o około 2,8 s.
+- Budowa grafu zajęła 3,6 s, dopasowanie punktów 3,4 s, a wyszukiwanie A* 1,6 s. W poprzedniej próbie było to odpowiednio 4,0 s, 3,5 s i 1,5 s.
+- Zaobserwowane maksimum sterty wzrosło ze 147 do 157 MiB. To porównanie dwóch ręcznych prób. Do ustalenia, czy wzrost się powtarza, potrzeba powtórzeń na tej samej trasie i z tymi samymi ustawieniami.

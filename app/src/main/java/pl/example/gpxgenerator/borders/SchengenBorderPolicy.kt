@@ -40,6 +40,22 @@ class SchengenBorderPolicy private constructor(
         return territory.segment(from, to) != SegmentCountryRelation.OUTSIDE
     }
 
+    /** Null is safe only when the WHOLE actual node envelope has no possible boundary.
+     * Request bounds alone are insufficient: complete OSM ways can extend beyond them.
+     */
+    fun graphSegmentFilter(nodes: Map<Long, GeoPoint>): ((GeoPoint, GeoPoint) -> Boolean)? {
+        if (nodes.isEmpty()) return ::allowsSegment
+        var west = Double.POSITIVE_INFINITY; var east = Double.NEGATIVE_INFINITY
+        var south = Double.POSITIVE_INFINITY; var north = Double.NEGATIVE_INFINITY
+        var checked = 0
+        for (point in nodes.values) {
+            if (checked++ and 1023 == 0) pl.example.gpxgenerator.memory.RouteMemoryBudget.check("obszar granic grafu")
+            west = minOf(west, point.longitude); east = maxOf(east, point.longitude)
+            south = minOf(south, point.latitude); north = maxOf(north, point.latitude)
+        }
+        return if (territory.uniformBox(west, south, east, north) == true) null else ::allowsSegment
+    }
+
     fun validateStop(point: GeoPoint, label: String) {
         if (territory.locate(point) == PointCountryRelation.OUTSIDE) {
             val hint = if (allowedCountries.size == 1) "Wyjazd do sąsiada Polski w Schengen wymaga włączenia tej opcji. "

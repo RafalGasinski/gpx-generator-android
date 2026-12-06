@@ -111,8 +111,8 @@ object RoadRoutePlanner {
             if (allowedNode != null && !allowedNode(id)) continue
             for (edge in edges) {
                 if (allowedNode != null && !allowedNode(edge.toNodeId)) continue
-                val a = graph.nodes[edge.fromNodeId] ?: continue
-                val b = graph.nodes[edge.toNodeId] ?: continue
+                val a = graph.point(edge.fromNodeId) ?: continue
+                val b = graph.point(edge.toNodeId) ?: continue
                 val dx = (b.longitude - a.longitude) * cosLat
                 val dy = b.latitude - a.latitude
                 val lengthSquared = dx * dx + dy * dy

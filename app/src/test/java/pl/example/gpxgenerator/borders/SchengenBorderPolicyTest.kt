@@ -120,4 +120,35 @@ class SchengenBorderPolicyTest {
         }
     }
 
+    @Test fun `whole graph inside a country can skip segment callbacks without changing edge order`() {
+        val policy = policy(false)
+        val data = OverpassResponseData(mapOf(1L to p(19.8),2L to p(19.9),3L to p(19.95)),listOf(way(1,1,2,3)))
+        val filter = policy.graphSegmentFilter(data.nodes)
+        assertNull(filter)
+        val fast = OsmRoadGraph.build(data,RoutePreferences(),filter)
+        val exact = OsmRoadGraph.build(data,RoutePreferences(),policy::allowsSegment)
+        assertEquals(exact.adjacency.keys.toList(),fast.adjacency.keys.toList())
+        assertEquals(exact.adjacency,fast.adjacency)
+    }
+
+    @Test fun `actual complete way geometry outside country keeps exact filtering`() {
+        val policy = policy(false)
+        // Request pins could both be inside PL; source way geometry can still extend into CZ.
+        val nodes = mapOf(1L to p(19.8),2L to p(19.9),3L to p(20.1))
+        val filter = policy.graphSegmentFilter(nodes)
+        assertNotNull(filter)
+        assertFalse(requireNotNull(filter)(nodes.getValue(2),nodes.getValue(3)))
+        assertNotNull(policy.graphSegmentFilter(emptyMap()))
+    }
+
+    @Test fun `enclave enclosed by graph envelope prevents whole area shortcut`() {
+        val hole = BoundaryRing(doubleArrayOf(19.923,50.023,19.924,50.023,19.924,50.024,19.923,50.024,19.923,50.023))
+        val pl = CountryBoundary("PL","PL",listOf(BoundaryPolygon(countries.getValue("PL").polygons[0].outer,listOf(hole))))
+        val policy = SchengenBorderPolicy.create(p(19.9),false) { if (it=="PL") pl else countries.getValue(it) }
+        val from = p(19.91,50.0235);val to = p(19.94,50.0235)
+        val filter = policy.graphSegmentFilter(mapOf(1L to from,2L to to))
+        assertNotNull(filter)
+        assertFalse(requireNotNull(filter)(from,to))
+    }
+
 }

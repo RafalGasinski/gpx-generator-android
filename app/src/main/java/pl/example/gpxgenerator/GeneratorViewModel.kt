@@ -3,6 +3,13 @@ package pl.example.gpxgenerator
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import pl.example.gpxgenerator.gpx.GpxExporter
+import pl.example.gpxgenerator.routing.GpxStudioTransfer
 import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.location.SearchResultAddress
 import pl.example.gpxgenerator.model.GeoPoint
@@ -38,6 +45,7 @@ class GeneratorViewModel : ViewModel() {
     val endSearchResults = mutableStateOf<List<SearchResultAddress>>(emptyList())
     val currentCandidate = mutableStateOf<RouteCandidate?>(null)
     val isExportingWeb = mutableStateOf(false)
+    private var studioTransfer: Job? = null
     var pendingWebExport: pl.example.gpxgenerator.routing.WebExportRequest? = null
     val statusMessage = mutableStateOf<String?>(null)
     val isError = mutableStateOf(false)
@@ -57,6 +65,35 @@ class GeneratorViewModel : ViewModel() {
     val viaPoints = mutableStateOf<List<ViaPointInput>>(emptyList())
     val selectedViaId = mutableStateOf<Long?>(null)
     private var nextViaId = 1L
+
+    fun cancelStudioTransfer() {
+        studioTransfer?.cancel()
+    }
+
+    fun openGpxStudio(candidate: RouteCandidate, openEditor: (String) -> Unit) {
+        studioTransfer?.cancel()
+        studioTransfer = viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.Default) {
+                    GpxExporter.exportToGpxString(candidate).toByteArray(Charsets.UTF_8)
+                }
+                isError.value = false
+                statusMessage.value = "Oczekiwanie na pobranie GPX przez gpx.studio…"
+                val delivered = GpxStudioTransfer.deliver(bytes) { url ->
+                    withContext(Dispatchers.Main.immediate) { openEditor(url) }
+                }
+                if (currentCandidate.value === candidate) {
+                    isError.value = !delivered
+                    statusMessage.value = if (delivered) "Przekazano plik GPX do przeglądarki."
+                        else "Edytor nie odebrał pliku. Ponów otwarcie lub wybierz ręczny import."
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                isError.value = true
+                statusMessage.value = "Nie udało się przekazać GPX do gpx.studio. Możesz wybrać ręczny import. ${e.message.orEmpty()}"
+            }
+        }
+    }
 
     fun addVia(): Long? {
         if (viaPoints.value.size >= ViaRoutePlanner.MAX_VIA_POINTS) return null

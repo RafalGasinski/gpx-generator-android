@@ -41,7 +41,9 @@ data class RouteCandidate(
     val loopRepeatedFraction: Double? = null,
     val traversals: List<RouteTraversal>? = null,
     val roadbook: Roadbook? = null,
-    val roadbookTimeMs: Long = 0
+    val roadbookTimeMs: Long = 0,
+    val borderPreparationTimeMs: Long = 0,
+    val graphAreaInsideBorders: Boolean = false
 )
 
 object RouteCandidateGenerator {
@@ -68,6 +70,7 @@ object RouteCandidateGenerator {
             borderPolicy.validateStop(start, "Start")
             viaPoints.forEachIndexed { index, point -> borderPolicy.validateStop(point, "Via ${index + 1}") }
             borderPolicy.validateStop(end, "Meta")
+            val borderPreparationMs = (System.nanoTime() - t0) / 1_000_000
             val bounds = loopPlan?.bounds ?: RoadBounds.around(listOf(start) + viaPoints + end)
             val prepared = prepareGraph(context, bounds, preferences, offlinePacks, memory, onProgress, generateRoadbook, borderPolicy)
 
@@ -121,14 +124,17 @@ object RouteCandidateGenerator {
                 loopRepeatedFraction = loop?.repeatedFraction,
                 traversals = if (captureTraversals) pathResult.traversals else null,
                 roadbook = roadbook,
-                roadbookTimeMs = roadbookTime
+                roadbookTimeMs = roadbookTime,
+                borderPreparationTimeMs = borderPreparationMs,
+                graphAreaInsideBorders = prepared.graphAreaInsideBorders
             )
         }
     }
 
     private data class PreparedGraph(val graph: OsmRoadGraph, val fromCache: Boolean,
         val payloadSizeBytes: Long, val overpassDiagnostics: OverpassDiagnostics?,
-        val offlineDiagnostics: RoadPackReadStats?, val dataFinishedNs: Long, val graphBuildTimeMs: Long)
+        val offlineDiagnostics: RoadPackReadStats?, val dataFinishedNs: Long, val graphBuildTimeMs: Long,
+        val graphAreaInsideBorders: Boolean)
 
     /** Keep source way lists out of the routing stack once the graph has been constructed. */
     private fun prepareGraph(context: Context, bounds: RoadBounds,
@@ -146,11 +152,12 @@ object RouteCandidateGenerator {
         onProgress("🏗️ Budowanie grafu dróg (${roads.nodes.size} węzłów, ${roads.ways.size} odcinków)...")
         val graphStarted = System.nanoTime()
         RouteMemoryBudget.check("budowanie grafu")
+        val segmentFilter = borderPolicy.graphSegmentFilter(roads.nodes)
         val graph = OsmRoadGraph.buildOwned(roads, preferences, includeRoadbookMetadata = generateRoadbook,
-            segmentAllowed = borderPolicy::allowsSegment)
+            segmentAllowed = segmentFilter)
         val graphFinished = System.nanoTime()
         memory.sample()
         return PreparedGraph(graph, roads.fromCache, roads.payloadSizeBytes, roads.diagnostics,
-            offlineData?.stats, dataFinished, (graphFinished - graphStarted) / 1_000_000)
+            offlineData?.stats, dataFinished, (graphFinished - graphStarted) / 1_000_000, segmentFilter == null)
     }
 }

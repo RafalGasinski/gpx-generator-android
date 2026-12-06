@@ -25,6 +25,14 @@ class OsmRoadGraph(
     val unpavedEdges: Set<OsmGraphEdge> = emptySet()
 ) {
 
+    private val compactNodes = nodes as? CompactLongMap<GeoPoint>
+
+    /** Keep primitive Long lookups on the hot snapping path; preserve generic maps for test/custom graphs. */
+    internal fun point(nodeId: Long): GeoPoint? {
+        val compact = compactNodes
+        return if (compact != null) compact[nodeId] else nodes[nodeId]
+    }
+
     fun findNearestNodeCandidates(target: GeoPoint, count: Int = 5): List<Long> {
         if (nodes.isEmpty() || adjacency.isEmpty()) return emptyList()
         val targetLat = target.latitude
@@ -87,10 +95,10 @@ class OsmRoadGraph(
                 if (eligibleCost(way, preferences) == null) continue
                 for (i in 0 until way.nodeIds.size - 1) {
                     if (segments++ and 1023 == 0) RouteMemoryBudget.check("liczenie krawędzi")
-                    val a = way.nodeIds[i]; val b = way.nodeIds[i + 1]
+                    val a = way.nodeIds.nodeIdAt(i); val b = way.nodeIds.nodeIdAt(i + 1)
                     val aSlot = nodes.slotOf(a); val bSlot = nodes.slotOf(b)
                     if (aSlot < 0 || bSlot < 0) continue
-                    if (segmentAllowed != null && !segmentAllowed(nodes.getValue(a), nodes.getValue(b))) continue
+                    if (segmentAllowed != null && !segmentAllowed(nodes.valueAtSlot(aSlot), nodes.valueAtSlot(bSlot))) continue
                     admitted?.set(segments - 1)
                     if (way.direction != WayDirection.REVERSE) { counts[aSlot]++; keyOrder.putIfAbsent(a, Unit) }
                     if (way.direction != WayDirection.FORWARD) { counts[bSlot]++; keyOrder.putIfAbsent(b, Unit) }
@@ -138,21 +146,23 @@ class OsmRoadGraph(
                 for (i in 0 until way.nodeIds.size - 1) {
                     if (segments++ and 1023 == 0) RouteMemoryBudget.check("budowanie krawędzi grafu", 256 * 1024L)
                     if (storage.admitted != null && !storage.admitted[segments - 1]) continue
-                    val a = way.nodeIds[i]; val b = way.nodeIds[i + 1]
-                    val pointA = nodes[a] ?: continue
-                    val pointB = nodes[b] ?: continue
+                    val a = way.nodeIds.nodeIdAt(i); val b = way.nodeIds.nodeIdAt(i + 1)
+                    val aSlot = nodes.slotOf(a); val bSlot = nodes.slotOf(b)
+                    if (aSlot < 0 || bSlot < 0) continue
+                    val pointA = nodes.valueAtSlot(aSlot)
+                    val pointB = nodes.valueAtSlot(bSlot)
                     val distance = fastFlatDistanceKm(pointA.latitude, pointA.longitude, pointB.latitude, pointB.longitude, cosAvgLat)
                     if (way.direction != WayDirection.REVERSE) {
                         @Suppress("UNCHECKED_CAST")
                         val edge = OsmGraphEdge(a,b,distance,costMult,way.highwayType)
-                        (lists[nodes.slotOf(a)] as MutableList<OsmGraphEdge>).add(edge)
+                        (lists[aSlot] as MutableList<OsmGraphEdge>).add(edge)
                         if (way.isRoundabout) roundabouts?.add(edge)
                         if (way.surface in unpavedSurfaces) unpaved?.add(edge)
                     }
                     if (way.direction != WayDirection.FORWARD) {
                         @Suppress("UNCHECKED_CAST")
                         val edge = OsmGraphEdge(b,a,distance,costMult,way.highwayType)
-                        (lists[nodes.slotOf(b)] as MutableList<OsmGraphEdge>).add(edge)
+                        (lists[bSlot] as MutableList<OsmGraphEdge>).add(edge)
                         if (way.isRoundabout) roundabouts?.add(edge)
                         if (way.surface in unpavedSurfaces) unpaved?.add(edge)
                     }

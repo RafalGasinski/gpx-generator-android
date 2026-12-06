@@ -40,6 +40,18 @@ class RoadPackReaderTest {
         }
     }
 
+    private fun rewriteFirstV2Tile(file: File, change: (ByteArray, Int) -> Unit): File = rewrite(file) { entries ->
+        val path = "tiles/800_560.bin"
+        val payload = entries.getValue(path)
+        val nodeCount = ByteBuffer.wrap(payload).getInt(8)
+        change(payload,16 + nodeCount * 16)
+        val meta = Gson().fromJson(entries.getValue("manifest.json").toString(Charsets.UTF_8),RoadPackManifest::class.java)
+        val hash = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it.toInt() and 255) }
+        entries["manifest.json"] = Gson().toJson(meta.copy(tiles=meta.tiles.map {
+            if (it.path==path) it.copy(sha256=hash) else it
+        })).toByteArray()
+    }
+
     @Test fun `Python pack preserves node ids and routes across tile boundary with existing router`() {
         val file = fixture()
         RoadPackReader.inspect(file, verifyContent = true)
@@ -195,4 +207,92 @@ class RoadPackReaderTest {
         val graph = OsmRoadGraph.build(data, RoutePreferences(allowGravel = true))
         assertTrue(RoadRoutePlanner.findPath(graph, GeoPoint(50.15, 20.30), GeoPoint(50.10, 20.10)).path.totalDistanceKm > 10)
     }
+    @Test fun `identical tiles decode once but different content is still checked`() {
+        val result = RoadPackReader.read(listOf(fixture(),fixture()),bounds)
+        assertEquals(2,result.stats.tiles)
+        assertEquals(2,result.stats.skippedDuplicateTiles)
+        assertEquals(2,result.stats.inspectedFiles)
+        assertTrue(result.stats.describe().contains("nie lista odczytanych krajów"))
+    }
+
+    @Test fun `pack hints select only positive overlap and selected archives still validate coverage`() {
+        val left = fixture()
+        val invalidOutside = temp.newFile("unrelated.gpxroads").also { it.writeText("not a zip") }
+        val packs = listOf(
+            RoadPackInfo(left,"left",left.length(),bounds,"test"),
+            RoadPackInfo(invalidOutside,"outside",12,RoadBounds(51.0,21.0,52.0,22.0),"test"))
+        val selected = RoadPackReader.selectFilesForBounds(packs,bounds)
+        assertEquals(listOf(left),selected)
+        assertEquals(4,RoadPackReader.read(selected,bounds).roads.ways.size)
+        assertTrue(RoadPackReader.selectFilesForBounds(packs,RoadBounds(50.24,20.0,50.5,20.49)).isEmpty())
+    }
+
+    @Test fun `block decoder retains long geometry and UTF8 across buffer windows`() {
+        val count = 20_000
+        val surface = "żółć".repeat(100)
+        val expanded = rewrite(fixture("two-tiles-v2.gpxroads")) { entries ->
+            val path = "tiles/800_560.bin"
+            val original = entries.getValue(path)
+            val nodes = ByteBuffer.wrap(original).getInt(8)
+            val ids = (0 until nodes).map { ByteBuffer.wrap(original).getLong(16 + it * 16) }
+            val bytes = java.io.ByteArrayOutputStream()
+            java.io.DataOutputStream(bytes).use { out ->
+                out.write(original,0,8);out.writeInt(nodes);out.writeInt(1)
+                out.write(original,16,nodes * 16)
+                out.writeLong(9999);out.writeByte(2);out.writeByte(WayDirection.BOTH.ordinal)
+                out.writeByte(MotorcycleAccess.ALLOWED.ordinal);out.writeByte(0)
+                val text = surface.toByteArray(Charsets.UTF_8)
+                out.writeShort(text.size);out.write(text);out.writeInt(count)
+                repeat(count) { out.writeLong(ids[it % ids.size]) }
+            }
+            val payload = bytes.toByteArray()
+            entries[path] = payload
+            val meta = Gson().fromJson(entries.getValue("manifest.json").toString(Charsets.UTF_8),RoadPackManifest::class.java)
+            val hash = MessageDigest.getInstance("SHA-256").digest(payload).joinToString("") { "%02x".format(it.toInt() and 255) }
+            entries["manifest.json"] = Gson().toJson(meta.copy(tiles=meta.tiles.map {
+                if(it.path==path) it.copy(bytes=payload.size.toLong(),ways=1,sha256=hash) else it
+            })).toByteArray()
+        }
+        val result = RoadPackReader.read(listOf(expanded),bounds)
+        val read = result.roads.ways.single { it.id==9999L }
+        assertTrue(result.stats.skippedNodeReferences >= count - 4)
+        assertEquals(surface,read.surface)
+        assertEquals(count,read.nodeIds.size)
+        assertTrue(read.nodeIds.all { it in 1L..4L })
+    }
+
+    @Test fun `reuse still rejects changed road flags surface and node order`() {
+        val original = fixture("two-tiles-v2.gpxroads")
+        val changes = listOf<(ByteArray,Int)->Unit>(
+            { bytes,offset -> bytes[offset+8] = 3 }, // Category.
+            { bytes,offset -> bytes[offset+9] = 1 }, // Direction.
+            { bytes,offset -> bytes[offset+10] = 1 }, // Motorcycle access.
+            { bytes,offset -> bytes[offset+11] = 1 }, // Roundabout.
+            { bytes,offset -> bytes[offset+14] = 'z'.code.toByte() }, // Same-sized valid surface text.
+            { bytes,offset ->
+                val buffer = ByteBuffer.wrap(bytes)
+                val surfaceLength = buffer.getShort(offset+12).toInt() and 65535
+                val first = offset+18+(if(surfaceLength==65535) 0 else surfaceLength)
+                val a = buffer.getLong(first);val b = buffer.getLong(first+8)
+                buffer.putLong(first,b);buffer.putLong(first+8,a)
+            })
+        for (change in changes) {
+            val modified = rewriteFirstV2Tile(original,change)
+            val error = assertThrows(IOException::class.java) { RoadPackReader.read(listOf(original,modified),bounds) }
+            assertTrue(error.message!!.contains("różne wersje drogi"))
+        }
+    }
+
+    @Test fun `references outside requested area still require existing nodes`() {
+        val modified = rewriteFirstV2Tile(fixture("two-tiles-v2.gpxroads")) { bytes,offset ->
+            val buffer = ByteBuffer.wrap(bytes)
+            val length = buffer.getShort(offset+12).toInt() and 65535
+            buffer.putLong(offset+18+(if(length==65535) 0 else length),Long.MAX_VALUE)
+        }
+        val error = assertThrows(IOException::class.java) {
+            RoadPackReader.read(listOf(modified),RoadBounds(50.0001,20.0001,50.0002,20.0002))
+        }
+        assertTrue(error.message!!.contains("brakującego węzła"))
+    }
+
 }

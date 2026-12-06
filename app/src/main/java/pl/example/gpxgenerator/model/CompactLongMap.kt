@@ -60,6 +60,8 @@ internal class CompactLongMap<V : Any>(source: Map<Long, V>) : AbstractMap<Long,
     internal val slotCapacity: Int get() = capacity
     internal fun slotOf(key: Long): Int = findSlot(key)
     internal fun keyAtSlot(slot: Int): Long = keysTable[slot]
+    @Suppress("UNCHECKED_CAST")
+    internal fun valueAtSlot(slot: Int): V = valuesTable[slot] as V
 
     private fun findSlot(key: Long): Int {
         if (size == 0) return -1

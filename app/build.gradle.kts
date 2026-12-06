@@ -62,7 +62,7 @@ dependencies {
 
 // Keep real-data profiling opt-in; the normal unit suite stays small and network-independent.
 tasks.withType<Test>().configureEach {
-    if (name == "testDebugUnitTest") exclude("**/RoadMemoryProfile.class", "**/LocalRoadRoutingCheck.class", "**/ProductionRoadPackCheck.class", "**/CountryBoundaryCheck.class")
+    if (name == "testDebugUnitTest") exclude("**/RoadMemoryProfile.class", "**/LocalRoadRoutingCheck.class", "**/ProductionRoadPackCheck.class", "**/CountryBoundaryCheck.class", "**/RoadPackReadProfile.class")
 }
 tasks.register<Test>("profileRoadMemory") {
     group = "verification"
@@ -120,6 +120,20 @@ tasks.register<Test>("checkCountryBoundaries") {
     systemProperty("border.check.file", rootProject.file("paczki-testowe/granice-polska/pl-2026-11-30.boundaries.json").absolutePath)
     systemProperty("border.check.assets", rootProject.file("app/src/main/assets/borders").absolutePath)
     systemProperty("border.check.packs", rootProject.file("paczki-testowe/r2-production-upload").absolutePath)
+    maxHeapSize = "256m"
+    outputs.upToDateWhen { false }
+    testLogging.showStandardStreams = true
+}
+
+// Optional comparison using already downloaded production and legacy packs.
+tasks.register<Test>("profileRoadPackRead") {
+    group = "verification"
+    val unit = tasks.named<Test>("testDebugUnitTest")
+    testClassesDirs = unit.get().testClassesDirs
+    classpath = unit.get().classpath
+    dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
+    include("**/RoadPackReadProfile.class")
+    systemProperty("road.read.root", rootProject.file("paczki-testowe").absolutePath)
     maxHeapSize = "256m"
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true

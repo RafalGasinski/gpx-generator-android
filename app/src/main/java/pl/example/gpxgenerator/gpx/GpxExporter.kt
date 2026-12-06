@@ -32,14 +32,6 @@ object GpxExporter {
   </wpt>
             """.trimIndent()
         }
-        val rteptXml = stops.joinToString("\n") { (label, point) ->
-            """
-    <rtept lat="${point.latitude}" lon="${point.longitude}">
-      <name>$label</name>
-    </rtept>
-            """.trimIndent()
-        }
-
         val trkptXml = candidate.roadPoints.joinToString("\n") { p ->
             "      <trkpt lat=\"${p.latitude}\" lon=\"${p.longitude}\" />"
         }
@@ -57,11 +49,6 @@ object GpxExporter {
   </metadata>
 
 $wptXml
-
-  <rte>
-    <name>$escapedName</name>
-$rteptXml
-  </rte>
 
   <trk>
     <name>$escapedName</name>

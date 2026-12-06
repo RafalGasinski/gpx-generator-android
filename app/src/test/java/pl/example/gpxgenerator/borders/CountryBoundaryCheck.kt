@@ -34,9 +34,10 @@ class CountryBoundaryCheck {
         val roads = RoadPackReader.read(catalog.packs.map { File(root,it.path) },RoadBounds.around(start,end))
         val domestic = SchengenBorderPolicy.create(start, false) { code -> requireNotNull(countries.country(code)) }
         val graphStarted = System.nanoTime()
-        val graph = OsmRoadGraph.buildOwned(roads.roads,RoutePreferences(allowGravel=false), segmentAllowed=domestic::allowsSegment)
+        val segmentFilter = domestic.graphSegmentFilter(roads.roads.nodes)
+        val graph = OsmRoadGraph.buildOwned(roads.roads,RoutePreferences(allowGravel=false), segmentAllowed=segmentFilter)
         val graphMs = (System.nanoTime() - graphStarted) / 1e6
-        println("Domestic graph with borders: ${graphMs} ms")
+        println("Domestic graph with borders: ${graphMs} ms; whole area inside=${segmentFilter==null}")
         val result = RoadRoutePlanner.findPath(graph,start,end)
         val points = result.path.pathPoints
         assertEquals(4428,points.size)
@@ -94,7 +95,7 @@ class CountryBoundaryCheck {
         val root = File(requireNotNull(System.getProperty("border.check.packs")))
         val catalog = RoadPackCatalogCodec.parse(File(root,"catalog/regions.json").readText())
         val data = RoadPackReader.read(catalog.packs.map { File(root,it.path) },bounds).roads
-        val graph = OsmRoadGraph.build(data,RoutePreferences(),schengen::allowsSegment)
+        val graph = OsmRoadGraph.build(data,RoutePreferences(),schengen.graphSegmentFilter(data.nodes))
         val crossing = graph.adjacency.values.asSequence().flatten().firstOrNull { edge ->
             countries.getValue("PL").locate(graph.nodes.getValue(edge.fromNodeId)) == PointCountryRelation.INSIDE &&
                 countries.getValue(neighbour).locate(graph.nodes.getValue(edge.toNodeId)) == PointCountryRelation.INSIDE
@@ -106,7 +107,7 @@ class CountryBoundaryCheck {
         val route = pl.example.gpxgenerator.generator.ViaRoutePlanner.findPath(graph,from,to,adaptStops=true)
         schengen.validateRoute(route.path.pathPoints)
         assertThrows(java.io.IOException::class.java) { domestic.validateStop(to,"Meta") }
-        val restricted = OsmRoadGraph.build(data,RoutePreferences(),domestic::allowsSegment)
+        val restricted = OsmRoadGraph.build(data,RoutePreferences(),domestic.graphSegmentFilter(data.nodes))
         assertFalse(restricted.adjacency[edge.fromNodeId].orEmpty().any { it.toNodeId == edge.toNodeId })
         println("Verified real PL-$neighbour crossing: $from -> $to, ${route.path.totalDistanceKm} km")
     }

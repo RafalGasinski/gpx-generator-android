@@ -39,9 +39,12 @@ fun WebExportActions(candidate: RouteCandidate, model: GeneratorViewModel) {
                 withContext(Dispatchers.IO) { GpxExporter.writeGpxDocument(app,request.candidate,uri) }
                 saved = true
                 model.isError.value = false
-                model.statusMessage.value = "Zapisano GPX w wybranym miejscu. W ${request.tool.displayName} wybierz import pliku GPX. " +
-                    if (request.tool.id == "gpx_studio") "W edytorze: Plik / File → Otwórz / Open… i wskaż zapisany plik." else "Wskaż zapisany plik."
-                WebNavHelper.openEditor(app,request.tool)
+                model.statusMessage.value = when (request.tool.id) {
+                    "gpx_studio" -> "Zapisano GPX. W gpx.studio wybierz Plik → Otwórz i wskaż zapisany plik."
+                    "mapy_cz_web" -> "Zapisano GPX. Zaloguj się w Mapy.com i wybierz Narzędzia → Importuj GPX."
+                    else -> "Zapisano GPX. W ${request.tool.displayName} wybierz import i wskaż zapisany plik."
+                }
+                WebNavHelper.openEditor(app, request.tool.url)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 model.isError.value = true
@@ -52,6 +55,7 @@ fun WebExportActions(candidate: RouteCandidate, model: GeneratorViewModel) {
     }
 
     fun export(tool: WebToolInfo) {
+        model.cancelStudioTransfer()
         model.pendingWebExport = WebExportRequest(tool,candidate)
         model.isExportingWeb.value = true
         try { save.launch("trasa_motocyklowa.gpx") }
@@ -64,16 +68,20 @@ fun WebExportActions(candidate: RouteCandidate, model: GeneratorViewModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Edytory WWW — zapis i ręczny import", style = MaterialTheme.typography.titleSmall)
-        Text("Wybierz miejsce zapisu GPX, np. Pobrane. Następnie w otwartym serwisie zaimportuj ten plik. " +
-            "W gpx.studio: Plik / File → Otwórz / Open…",
-            style = MaterialTheme.typography.bodySmall)
+        Text("Edytory WWW", style = MaterialTheme.typography.titleSmall)
         val tools = WebNavHelper.WEB_TOOLS
-        val primary = tools.first { it.isPrimary }
-        Button(onClick = { export(primary) },enabled = !model.isExportingWeb.value,
-            modifier = Modifier.fillMaxWidth()) { Text("Zapisz GPX i otwórz ${primary.displayName}") }
+        Button(onClick = {
+            model.openGpxStudio(candidate) { url -> WebNavHelper.openEditor(app, url) }
+        }, enabled = !model.isExportingWeb.value, modifier = Modifier.fillMaxWidth()) {
+            Text("Otwórz ślad w gpx.studio")
+        }
+        Text("Jeśli przeglądarka poprosi o dostęp do urządzenia lub sieci lokalnej, zezwól, aby wczytać ślad.",
+            style = MaterialTheme.typography.bodySmall)
+        Text("Ręczny import pliku", style = MaterialTheme.typography.titleSmall)
+        Text("Wybierz serwis i zapisz GPX, np. w Pobranych. W Mapy.com zaloguj się i wybierz Narzędzia → Importuj GPX. W gpx.studio wybierz Plik → Otwórz.",
+            style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (tool in tools.filterNot { it.isPrimary }) {
+            for (tool in tools) {
                 OutlinedButton(onClick = { export(tool) },enabled = !model.isExportingWeb.value) { Text(tool.displayName) }
             }
         }

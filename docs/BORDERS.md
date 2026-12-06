@@ -122,3 +122,15 @@ przez zewnętrzne granice Schengen. Rejestr kontrolny członkostwa oddzielnie od
 geometrii: `tools/road_packs/plans/travel-areas-2026-12-01.json`.
 Źródła: [OSM admin_level=2](https://wiki.openstreetmap.org/wiki/Tag:admin_level%3D2),
 [Schengen — Council of the EU](https://www.consilium.europa.eu/policies/schengen-area/).
+
+## Skrót dla całkowicie krajowego grafu (2026-12-05)
+
+Po wczytaniu dróg `graphSegmentFilter` oblicza obwiednię wszystkich rzeczywistych
+węzłów, łącznie z geometrią pełnych dróg wykraczającą poza bbox zapytania.
+Jeżeli w całej obwiedni nie ma żadnego możliwego segmentu granicy, również
+pierścieni enklaw, i środek jest wewnątrz dozwolonego terytorium, graf nie musi
+sprawdzać każdej krawędzi osobno. AABB jest wypukły, więc również fragmenty
+między węzłami i projekcje snap pozostają w sprawdzonym obszarze.
+Nie jest to wyłączenie polityki: przy styku z granicą/niepewności nadal używany
+jest dokładny filtr. Pin i gotowy ślad pozostają sprawdzane. Diagnostyka pokazuje
+zastosowany wariant. Domyślna trasa spełnia dowód; geometria identyczna z referencją.

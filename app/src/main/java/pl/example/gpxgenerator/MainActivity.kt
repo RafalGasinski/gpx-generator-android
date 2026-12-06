@@ -700,7 +700,8 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
 
                                 val candidate = withContext(Dispatchers.IO) {
                                     RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
-                                        offlinePacks = if (model.useOfflineRoads.value) model.offlinePacks.value.map { it.file } else null,
+                                        offlinePacks = if (model.useOfflineRoads.value) pl.example.gpxgenerator.offline.packs.RoadPackReader.selectFilesForBounds(
+                                            model.offlinePacks.value, loopPlan?.bounds ?: pl.example.gpxgenerator.network.RoadBounds.around(listOf(finalStart) + vias + finalEnd)) else null,
                                         viaPoints = vias, loopPlan = loopPlan, generateRoadbook = includeRoadbook
                                     ) { progressMsg ->
                                         scope.launch(Dispatchers.Main) {
@@ -899,8 +900,13 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                             )
                             Text(
-                                text = "Budowanie grafu: %.3f s | Dopasowanie punktów: %.3f s | A*: %.3f s".format(
-                                    candidate.graphBuildTimeMs / 1000.0, candidate.snapTimeMs / 1000.0, candidate.aStarTimeMs / 1000.0),
+                                text = "Granice: %.3f s | Budowanie grafu: %.3f s | Dopasowanie punktów: %.3f s | A*: %.3f s".format(
+                                    candidate.borderPreparationTimeMs / 1000.0, candidate.graphBuildTimeMs / 1000.0, candidate.snapTimeMs / 1000.0, candidate.aStarTimeMs / 1000.0),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(
+                                text = if (candidate.graphAreaInsideBorders) "Granice grafu: cały obszar dozwolony"
+                                    else "Granice grafu: kontrola poszczególnych odcinków",
                                 style = MaterialTheme.typography.bodySmall
                             )
                             candidate.offlineDiagnostics?.let { diagnostics ->

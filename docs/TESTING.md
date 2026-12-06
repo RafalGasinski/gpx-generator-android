@@ -1182,7 +1182,21 @@ Nazwę wschodniej paczki doprecyzowano do południa Krakowa; końcowe pliki/kata
 zweryfikowane ponownie pod względem SHA, manifestów i sum wszystkich fragmentów.
 
 
-## Eksport do edytorów WWW — zapis przez systemowy picker
+## Eksport do edytorów WWW
+
+Przycisk „Otwórz ślad w gpx.studio” otwiera edytor z parametrem `files`.
+Przeglądarka pobiera GPX z jednorazowego adresu na telefonie. Test w Chrome na
+komputerze potwierdził pobranie syntetycznego śladu i wyświetlenie jego nazwy
+w opublikowanym edytorze. Testy JVM sprawdzają kompletność pliku, ograniczenie
+dostępu do strony edytora, anulowanie i wygaśnięcie adresu.
+
+Na Androidzie po wyznaczeniu trasy wybierz „Otwórz ślad w gpx.studio”. Jeżeli
+przeglądarka zapyta o dostęp lokalny, zezwól i sprawdź ślad oraz punkty via.
+Przy imporcie ręcznym zapisz GPX w Pobranych. W Mapy.com zaloguj się i wybierz
+Narzędzia → Importuj GPX. Import WWW z linku przez `/fnc/v1/gpx?url=…`
+wymaga adresu pliku osiągalnego z serwera Mapy.com.
+
+### Wcześniejsza wersja z ręcznym importem
 
 Poprzedni WebNavHelper nie przekazywał pliku stronie, jedynie otwierał jej adres.
 saveGpxToPublicDownloads zapisywał w katalogu aplikacji, choć podawał publiczne
@@ -1326,3 +1340,83 @@ Na telefonie sprawdzić oba stany przełącznika przy tej samej trasie przygrani
 via/pętlę w jej pobliżu oraz pamięć i czasy. Zmiana flagi unieważnia stary wynik;
 brak granicznych dróg w pobranym obszarze nadal może uniemożliwić połączenie.
 Nie testowano jeszcze wizualnie UI nowej opcji ani rzeczywistego RAM na Androidzie.
+
+### Regresja odczytu produkcyjnych paczek
+
+```sh
+./gradlew :app:testDebugUnitTest :app:profileRoadPackRead :app:checkCountryBoundaries :app:assembleDebug --offline --max-workers=2
+```
+
+`profileRoadPackRead` wymaga lokalnych plików produkcyjnych i starego Beskidy;
+nie pobiera danych, nie działa w zwykłej suite, heap256m. Sprawdza referencję
+4428punktów/100.58715812394955km dla każdego odczytu. Przed poprawką produkcja:
+24fragmenty,57.91MB decoded,~2237ms JVM. Po poprawce15fragmentów,35.45MB,
+9duplikatów pominiętych; pierwszy odczyt wybranych4paczek~1224ms. StanJIT/cache
+wpływa na wynik — bez obietnicy analogicznej poprawy na telefonie.
+
+Nowe izolowane testy potwierdzają odczyt identycznych tile tylko raz, ponowną
+walidację wybranych paczek i dekodowanie20krefs oraz UTF8 przez okno64KiB.
+Dotychczasowe testy złych sum/wersji, konfliktów węzłów, brakujących węzłów,
+V1/V2 i dużych64bitIDs nadal obowiązują. Brak pełnego bufora64MiB per tile.
+Na telefonie podać: czasGranice, manifesty, odczyt/dekodowanie/SHA, scalanie,
+liczbę paczek i fragmentów/skipped oraz RAM. StanSchengen=false dla porównania.
+
+### Kompaktowe węzły, pominięcie zbędnych kontroli grafu i eksport jednego śladu
+
+```sh
+./gradlew :app:testDebugUnitTest :app:profileRoadPackRead :app:checkCountryBoundaries :app:assembleDebug --offline --max-workers=2
+./gradlew :app:testDebugUnitTest :app:checkLocalRoadRouting --offline --max-workers=2
+```
+
+Wynik:296 zwykłych JVM, profil,5realboundary checks, local routing check i buildOK.
+TileNodeTableTest obejmuje dokładne E7, IDpowyżej2^53, klucze z takim samym
+Long.hashCode, duplikaty, pustą tabelę i brak przepełnienia. Istniejące testy
+uszkodzeń/SHA/konfliktów/geometry nadal przechodzą. Profil porównuje TERAZ pełne
+listy punktów, nie tylko licznik i dystans, między produkcją i starym Beskidy.
+
+Testy dowodu obszaru grafu: nullfilter tylko dla rzeczywistej obwiedni w całości
+wewnątrz; enklawa ukryta w środku i geometria pełnej drogi wykraczająca poza
+requestbounds wymuszają dokładne sprawdzanie. Porównana kolejnośćkrawędzi iich
+wartości z wymuszonym dotychczasowym filtrem. Real4granice nadal blokowane przy
+wyłączeniu, dozwolone przy włączeniu. Na domyślnej trasie dowód obszaru się udał.
+
+GPX: test5via sprawdza7 nazwanych wpt i tylko1trk/1trkseg, brak rte/rtept. Osobny
+przypadek łamanej geometrii sprawdza wszystkie współrzędne w kolejności bez
+bezpośredniej dodatkowej trasy start-meta. LocalRoadRoutingCheck potwierdził
+4428punktów w rzeczywistym GPX i dystans bit-for-bit z referencją, via/pętle iroadbook.
+Na telefonie trzeba GPX wyeksportować ponownie; starsze pliki nie są zmieniane.
+
+Nie wyciągać dużego przyspieszenia telefonu z nowego odczytu JVM1168ms wobec
+poprzednich1224ms: różnica mała, stanJIT/cache różny. Główny oczekiwany efekt to
+mniej alokacji, primitiveLong lookups i brak kontroli peredge w krajowym obszarze.
+Rzeczywisty RAM i czasy wymagają pomiaru naART. A*pozostaje bez zmian.
+
+Pomiar telefonu po tym etapie (użytkownik,2026-12-05): maxRAM147MB, total18s,
+przygotowanie9s=granice0.6s+odczyt8.4s; graf4s, snap3.5s, A*1.5s.
+Odczyt/decode/SHA6s, scalanie2.3s. Wcześniej167MB/28s, dane13s/graf7s/snap5.5s.
+Obserwowana poprawa total~36% i maxRAM~12%; ręczne próby bez kontrolowanych
+warunków. A*pozostaje niezmienione. Sprawdzenie ponownego eksportu i importu GPX
+nie zostało jeszcze potwierdzone przez użytkownika.
+
+### Ponowne wykorzystanie slotów i nazw nawierzchni
+
+Końcowe sprawdzenie etapu:301 zwykłych JVM, profileRoadPackRead,
+5checkCountryBoundaries, checkLocalRoadRouting oraz assembleDebug przeszły.
+Nie wymaga aktualizacji paczekR2.
+
+Scalanie używa IntArray slotów zdekodowanych refs; istniejące drogi porównuje bez
+kopii LongArray. BitSet sprawdza każdy node tylko raz per tile, ale w każdym
+kolejnym tile współrzędne porównywane są na nowo. Test konfliktów sprawdza wszystkie
+pola użyte przy reuse: typdrogi, oneway, access, rondo, surface i kolejnośćID.
+Niewystępujący node odrzuca nawet drogę poza querybbox. Test20krefs przechodzi
+z raportem pominiętych powtórzeń. Dotychczasowy konflikt współrzędnych nadal wykryty.
+
+SurfaceTagDecoderTest: kolizjeASCIIhash nie mogą podmieniać nawierzchni; Unicode
+zachowany dokładnie, nieużywany ogon bufora pomijany, wadliweUTF8 zgłasza błąd
+również po trafieniu wcache dla poprzedniego tagu. Cache256 ograniczony, perread.
+
+Referencja bez zmian punkt po punkcie, 4428pkt i100.58715812394955km. JVM pierwszy
+read~1074ms wobec poprzednich1168ms — mała różnica, nie gwarancja efektuART.
+Defaultliczniki:588942nodechecks/57652skippedrefs/852reusedways. Na telefonie
+porównać z18s/147MB, decode6s, merge2.3s; nie wywodzić RAM z rozszerzonego
+JVMcheck237MiB obejmującegoXML/roadbook i nieposprzątane obiekty.
