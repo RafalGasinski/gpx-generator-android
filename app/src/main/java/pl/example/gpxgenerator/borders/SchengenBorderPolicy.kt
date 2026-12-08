@@ -1,6 +1,7 @@
 package pl.example.gpxgenerator.borders
 
 import pl.example.gpxgenerator.model.GeoPoint
+import pl.example.gpxgenerator.network.RoadBounds
 import java.io.IOException
 
 /** Current coverage is Poland and its four Schengen neighbours, not all of Europe. */
@@ -55,6 +56,9 @@ class SchengenBorderPolicy private constructor(
         }
         return if (territory.uniformBox(west, south, east, north) == true) null else ::allowsSegment
     }
+
+    internal fun requiresRoadData(area: RoadBounds) =
+        territory.overlapsArea(area.minLon, area.minLat, area.maxLon, area.maxLat)
 
     fun validateStop(point: GeoPoint, label: String) {
         if (territory.locate(point) == PointCountryRelation.OUTSIDE) {

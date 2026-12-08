@@ -2,6 +2,7 @@ package pl.example.gpxgenerator.offline.packs
 
 import org.junit.Assert.*
 import org.junit.Test
+import pl.example.gpxgenerator.borders.*
 import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.network.RoadBounds
 import pl.example.gpxgenerator.generator.LoopRoutePlanner
@@ -14,6 +15,23 @@ class RoadPackSelectorTest {
     private val extra = pack("extra",21.0,22.0)
     private fun catalog(vararg packs: RemoteRoadPack) = RoadPackCatalog(1,"test",packs.toList(),
         listOf(RoadRegion("a","A",packs.map { it.id }),RoadRegion("b","B",packs.map { it.id })))
+
+    @Test fun `only the enabled countries require data or downloads`() {
+        val query = RoadBounds(49.5, 19.5, 50.5, 21.5)
+        fun policy(crossings: Boolean) = SchengenBorderPolicy.create(GeoPoint(50.0, 19.7), crossings) { code ->
+            val w = when (code) { "PL" -> 19.0; "DE" -> 20.0; else -> 30.0 }
+            val ring = BoundaryRing(doubleArrayOf(w,49.0,w+1,49.0,w+1,51.0,w,51.0,w,49.0))
+            CountryBoundary(code, code, listOf(BoundaryPolygon(ring)))
+        }
+        val domestic = RoadPackSelector.select(query, catalog(west,east,extra), setOf(west.id), borderPolicy = policy(false))
+        assertTrue(domestic.installedCoverage)
+        assertTrue(domestic.missing.isEmpty())
+        val crossings = policy(true)
+        val international = RoadPackSelector.select(query, catalog(west,east,extra), setOf(west.id), borderPolicy = crossings)
+        assertTrue(international.availableCoverage)
+        assertEquals(listOf(east), international.missing)
+        assertFalse(RoadPackSelector.select(query, catalog(west), setOf(west.id), borderPolicy = crossings).availableCoverage)
+    }
 
     @Test fun `cross boundary selects only overlapping files and deduplicates shared region refs`() {
         val selected = RoadPackSelector.select(RoadBounds(49.5,19.5,50.5,20.5),catalog(west,east,extra),emptySet())

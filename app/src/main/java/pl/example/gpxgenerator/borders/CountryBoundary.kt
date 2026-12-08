@@ -85,6 +85,31 @@ class BoundaryRing(coordinates: DoubleArray) {
         return false
     }
 
+    /** True when a boundary segment passes through the open interior of the rectangle.
+     * Clip its parameter interval on both axes. Contact along the box edge needs no road data.
+     */
+    internal fun crossesBoxInterior(w: Double, s: Double, e: Double, n: Double): Boolean {
+        if (e <= minX || w >= maxX || n <= minY || s >= maxY) return false
+        visitEdges(s, n) { i ->
+            val x = xy[i]; val y = xy[i + 1]
+            val x2 = xy[i + 2]; val y2 = xy[i + 3]
+            if (maxOf(x, x2) <= w || minOf(x, x2) >= e ||
+                maxOf(y, y2) <= s || minOf(y, y2) >= n) return@visitEdges
+            var enter = 0.0
+            var leave = 1.0
+            if (x != x2) {
+                val a = (w - x) / (x2 - x); val b = (e - x) / (x2 - x)
+                enter = maxOf(enter, minOf(a, b)); leave = minOf(leave, maxOf(a, b))
+            }
+            if (y != y2) {
+                val a = (s - y) / (y2 - y); val b = (n - y) / (y2 - y)
+                enter = maxOf(enter, minOf(a, b)); leave = minOf(leave, maxOf(a, b))
+            }
+            if (enter < leave) return true
+        }
+        return false
+    }
+
     /** Latitude bands retain the original edges; no simplified geometry or per-query sets. */
     private inline fun visitEdges(south: Double, north: Double, visit: (Int) -> Unit) {
         val first = edgeIndex.row(south)
@@ -154,6 +179,12 @@ class CountryBoundary(val code: String, val name: String, polygons: List<Boundar
         }
         return if (touched) SegmentCountryRelation.TOUCHES_BOUNDARY else SegmentCountryRelation.INSIDE
     }
+    internal fun overlapsArea(w: Double, s: Double, e: Double, n: Double): Boolean {
+        if (locate(GeoPoint((s + n) / 2, (w + e) / 2)) != PointCountryRelation.OUTSIDE) return true
+        return polygons.any { p -> p.outer.crossesBoxInterior(w, s, e, n) ||
+            p.holes.any { it.crossesBoxInterior(w, s, e, n) } }
+    }
+
     /** Null means the box may touch any boundary, including a hole entirely inside it. */
     internal fun uniformBox(west: Double, south: Double, east: Double, north: Double): Boolean? {
         for (polygon in polygons) {

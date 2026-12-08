@@ -690,14 +690,6 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                                     "via: $vias; meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}; Schengen: ${prefs.allowSchengenCrossings}" +
                                     (loopPlan?.let { "; pętla: ${it.targetKm} km; kierunek: ${it.bearing}°" } ?: "")
 
-                                if (model.useOfflineRoads.value) {
-                                    val bounds = loopPlan?.bounds ?: pl.example.gpxgenerator.network.RoadBounds.around(listOf(finalStart)+vias+finalEnd)
-                                    if (!pl.example.gpxgenerator.offline.packs.RoadPackReader.covers(bounds,model.offlinePacks.value.map { it.bounds })) {
-                                        model.showRoutePackSuggestion.value = true
-                                        throw java.io.IOException("Brak kompletu danych offline. W sekcji danych drogowych wybierz „Dobierz dane do aktualnej trasy”.")
-                                    }
-                                }
-
                                 val candidate = withContext(Dispatchers.IO) {
                                     RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
                                         offlinePacks = if (model.useOfflineRoads.value) pl.example.gpxgenerator.offline.packs.RoadPackReader.selectFilesForBounds(
@@ -741,6 +733,9 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
                                 }
                             }.onFailure { err ->
                                 if (err is kotlinx.coroutines.CancellationException) throw err
+                                if (err is pl.example.gpxgenerator.offline.packs.MissingRoadPackCoverage) {
+                                    model.showRoutePackSuggestion.value = true
+                                }
                                 isError = true
                                 currentCandidate = null
                                 statusMessage = if (err is RoutingMemoryException) err.message

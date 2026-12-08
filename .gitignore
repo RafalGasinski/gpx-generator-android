@@ -60,5 +60,6 @@ paczki-testowe/generowanie-polski.log
 # Upload bundles include generated catalogs as well as binary packs.
 /paczki-testowe/r2-upload/
 /paczki-testowe/r2-production-upload/
+/paczki-testowe/wydania-lokalne/
 # Working boundary exports duplicate the runtime assets. Keep their README.
 /paczki-testowe/granice-polska/*.json

@@ -5,6 +5,73 @@ Na komputerze przetwarzamy wyciągi OSM PBF; telefon importuje gotowy, znacznie
 mniejszy zestaw dróg i czyta tylko fragmenty przecinające obszar trasy.
 Podkład mapowy i wyszukiwarka miejsc nadal mogą korzystać z internetu.
 
+## Lokalne wydanie Polski jednym poleceniem
+
+Uruchom z katalogu projektu. Budowa wymaga Pythona 3.9 lub nowszego na macOS
+lub Linuksie oraz środowiska Android, w którym działają testy Gradle offline.
+Jednorazowe przygotowanie środowiska Pythona na Macu:
+
+```sh
+python3.9 -m venv .venv-road-packs
+.venv-road-packs/bin/python -m pip install -r tools/road_packs/requirements-boundaries.txt
+```
+
+### Aktualizacja dróg z internetu
+
+Zwykła aktualizacja pobiera bieżący indeks Geofabrik, dobiera najnowsze wspólne
+datowane pliki dla Polski i siedmiu ekstraktów przygranicznych oraz sprawdza
+rozmiary, MD5 i czas OSM z nagłówków. Następnie pobiera brakujące PBF-y,
+buduje paczki i weryfikuje je czytnikiem Androida.
+
+```sh
+.venv-road-packs/bin/python tools/road_packs/release_local.py update
+```
+
+Aby wcześniej sprawdzić dostępną datę, pokrycie i rozmiar pełnego zestawu,
+dodaj `--check-only`. Ta opcja pobiera indeks, listy plików, sumy i nagłówki.
+Datowane adresy pozwalają wznowić pobieranie w ramach tej samej wersji danych.
+
+Wynik pojawia się w `paczki-testowe/wydania-lokalne/pl-RRRR-MM-DD/`, według
+daty danych OSM. Jeśli wydanie już istnieje, skrypt sprawdza jego źródła i paczki.
+Pliki wejściowe oraz baza robocza trafiają do `.artifacts/production/updates/RRRR-MM-DD/`.
+Każda nowa data wymaga pełnych PBF-ów i zajmuje osobne miejsce na dysku.
+Granice krajów pochodzą z zasobów APK. Przy aktualizacji dróg skrypt podaje
+ich datę oddzielnie i ponownie sprawdza pokrycie na aktualnej geometrii ekstraktów.
+
+### Odtworzenie wydania z określonego snapshotu
+
+Dla snapshotu z 30 listopada 2026 poniższe polecenie wykorzystuje
+lokalne PBF-y i bazę SQLite z ostatniej budowy:
+
+```sh
+.venv-road-packs/bin/python tools/road_packs/release_local.py build pl-2026-11-30-r1 \
+  --work .artifacts/production/pilot-border/eight-work
+```
+
+Skrypt dobiera ekstrakty, przygotowuje pokrycie brzegowe i buduje paczki.
+Następnie uruchamia czytnik Androida, który sprawdza katalog, rozmiary,
+SHA-256 plików i kafelków, zgodność manifestów oraz trasę Kraków–Żywiec.
+Po przejściu testu gotowy folder pojawia się w Finderze pod
+`paczki-testowe/wydania-lokalne/pl-2026-11-30-r1/`. Zawiera
+`releases/pl-2026-11-30-r1/*.gpxroads` i `catalog/regions.json`.
+Każde wydanie ma własny identyfikator. Po nieudanej próbie można ponowić
+to samo polecenie. Gotowe wydanie można sprawdzić ponownie:
+
+```sh
+python3.9 tools/road_packs/release_local.py verify paczki-testowe/wydania-lokalne/pl-2026-11-30-r1
+```
+
+Domyślnie budowa czyta indeks `.artifacts/production/geofabrik-index-grid-v1.json`
+i PBF-y w `.artifacts/production/work/sources/`. Opcja `--download-missing`
+włącza pobieranie brakujących danych źródłowych. Przy zmianie daty przygotuj
+zgodny indeks, plan źródeł i granice, po czym wskaż je opcjami `--index`,
+`--source-plan`, `--grid` i `--borders`. Zmiana samego ID wydania zachowuje
+datę danych. Bez `--work` skrypt dobiera katalog roboczy według daty snapshotu.
+
+W przyszłym kroku publikacji na R2 wejściem będzie zweryfikowany folder wydania.
+Najpierw należy wysłać i sprawdzić pliki wymienione w katalogu pod kluczami
+`releases/<id>/`, a na końcu opublikować `catalog/regions.json`.
+
 ## Przygotowanie
 
 Python 3.9 lub nowszy. Narzędzie nie pobiera nic z sieci. Pobierz odpowiednie
@@ -169,6 +236,109 @@ prywatną kopię. Stare kopie pod innymi nazwami usunąć z listy paczek — nie
 ich z v2 na tym samym obszarze.
 
 ## Docelowa siatka Polski — etap planowania
+
+### Porównanie obszaru przed kolejnym pobraniem
+
+Z katalogu repozytorium uruchom poniższe polecenie w środowisku z
+`requirements-boundaries.txt`. Podaj lokalny indeks Geofabrik zgodny z SHA-256
+zapisanym w planie siatki.
+
+```sh
+python tools/road_packs/compare_coverage.py /sciezka/do/index-v1.json
+```
+
+Raport działa offline na metadanych. Porównuje wielokąty ekstraktów i sumuje
+rozmiary całych wejściowych PBF ze zweryfikowanego planu. Dla źródeł z
+30 listopada 2026 pełny prostokąt wymagał 9,77 GB, a prostokątne paczki
+wskazywane przez 16 województw przecinają źródła o wielkości 8,89 GB.
+Wariant przygraniczny bierze kafelki 0,25° przecinające Polskę i dodaje jedną
+lub dwie warstwy sąsiednich kafelków. Spośród dotychczasowych źródeł rozważa
+wtedy ekstrakty PL, DE, CZ, SK i LT. Daje to odpowiednio 4,35 GB i 4,45 GB.
+Szerokość pasa w kilometrach zależy od położenia granicy w kafelku i kierunku.
+
+Warianty służą do wyboru obszaru następnego wydania. Obecny manifest deklaruje
+kompletne prostokąty, a Android sprawdza ich pokrycie. Przed zmianą wydania
+potrzebny jest opis faktycznego pokrycia i walidacja tras na styku paczek oraz
+przy czterech granicach. Raport nie generuje planu wejściowego dla produkcji.
+
+### Próba pokrycia przy czterech granicach
+
+Z katalogu projektu, w środowisku z `requirements-boundaries.txt`, można odtworzyć
+plan dwóch warstw kafelków oraz zestaw odniesienia z lokalnego, kompletnego
+rodzica. Planista sprawdza sumę indeksu Geofabrik, sumy granic pięciu państw
+i zgodność snapshotów. Dla każdej komórki z dozwolonym terenem sprawdza, czy
+wielokąty wybranych ekstraktów pokrywają cały prostokąt lub tylko jego część.
+Luka w obrębie dozwolonego terenu przerywa generowanie. Komórki mają globalne
+indeksy `[x,y]` formatu paczek. Na skraju pasa kafelek poza dotychczasowymi
+wyborami województw trafia do województw, których wybór mieści się w zasięgu
+dwóch warstw.
+
+```sh
+pilot=.artifacts/production/pilot-border
+python tools/road_packs/plan_border_coverage.py \
+  .artifacts/production/geofabrik-index-grid-v1.json "$pilot/coverage.json" \
+  --reference-grid "$pilot/reference-grid.json"
+python tools/road_packs/build_grid_release.py .artifacts/production/work/parent.gpxroads \
+  "$pilot/reference-grid.json" "$pilot/reference" --release pl-border-reference-001
+./gradlew :app:checkProductionRoadRouting :app:checkCountryBoundaries :app:profileRoadPackRead \
+  -ProadPackCheckRoot="$pilot/reference" --offline --max-workers=1
+```
+
+Dla danych z 30 listopada 2026 plan obejmuje 835 całych i 73 częściowo
+pokryte kafelki. Próbna siatka v2 grupuje wyłącznie całe kafelki o identycznej
+przynależności do województw w 136 prostokątnych paczek. Częściowe są zapisane
+w `coverage.json`. Ten zestaw sprawdza wybór obszaru przez Androida na drogach ze
+starego rodzica.
+
+### Wydanie v3 z ośmiu ekstraktów
+
+W katalogu projektu uruchom poniższe polecenia w środowisku Python z
+`requirements-boundaries.txt`. Planista korzysta z lokalnej kopii indeksu
+Geofabrik zgodnej z zapisanym planem oraz z granic dołączonych do aplikacji.
+
+```sh
+pilot=.artifacts/production/pilot-border
+python tools/road_packs/plan_border_coverage.py \
+  .artifacts/production/geofabrik-index-grid-v1.json "$pilot/eight-coverage.json" \
+  --release-grid "$pilot/eight-grid.json"
+python tools/road_packs/build_border_release.py "$pilot/eight-coverage.json" \
+  .artifacts/production/work/sources "$pilot/eight-work" \
+  --output "$pilot/eight-release" --release pl-border-eight-001
+```
+
+Skrypt domyślnie czyta lokalne pliki `<id>.osm.pbf`. Opcja
+`--download-missing` włącza pobranie z adresów w planie i wznowienie niepełnych
+plików. Do odtworzenia historycznego wydania potrzebne są pliki odpowiadające
+zapisanym rozmiarom, sumom i dacie. Generator sprawdza te dane przed budową.
+Ponowne uruchomienie może wykorzystać zatwierdzone źródła w SQLite.
+Dla kolejnego snapshotu trzeba przygotować aktualny plan źródeł i zgodne
+granice. Katalog roboczy przechowuje duże pliki tymczasowe. Do dystrybucji
+służą `releases/<id>/*.gpxroads` i `catalog/regions.json` z katalogu wyjściowego.
+
+Format v3 dodaje w katalogu i w manifeście każdej paczki pole `coverage`.
+Na brzegu pasa zawiera ono listę prostokątów wewnątrz zasięgu źródeł.
+Ich suma pokrywa cały dozwolony teren w kafelku. Przy doborze i odczycie
+paczek Android sprawdza przerwy w pokryciu prostokąta zapytania. Wymaga
+danych tam, gdzie przerwa przecina wnętrze dozwolonego terytorium.
+Dla startu w Polsce z wyłączonym Schengen jest to Polska. Po włączeniu
+Schengen sprawdzenie obejmuje także Niemcy, Czechy, Słowację i Litwę.
+Przy trasie Sokółka–Kuźnica część marginesu po stronie białoruskiej może
+wyjść poza źródła. Taka luka pozwala przejść do obliczenia trasy.
+Brak paczki po krajowej stronie nadal przerywa odczyt.
+Kodowanie dróg i rond pozostaje zgodne z binarnym formatem v2.
+APK z czytnikiem v3 obsługuje też wcześniejsze paczki. Publikacja katalogu v3
+wymaga wcześniejszego udostępnienia nowej wersji aplikacji.
+
+Weryfikacja lokalna porównuje skrajne kafelki z pełnym rodzicem o tym samym
+snapshocie, sprawdza sumy paczek, trasy i cztery granice Schengen.
+
+```sh
+python tools/road_packs/check_edge_roads.py .artifacts/production/work/parent.gpxroads \
+  "$pilot/eight-release" "$pilot/eight-coverage.json"
+./gradlew :app:checkProductionRoadRouting :app:checkCountryBoundaries :app:profileRoadPackRead \
+  -ProadPackCheckRoot="$pilot/eight-release" \
+  -ProadEdgeReferenceRoot=paczki-testowe/r2-production-upload --offline --max-workers=1
+```
 
 `plans/poland-grid-v1.json` oddziela 16 nazw województw od współdzielonych plików
 siatki 1° × 1°. Stabilne ID pliku zawiera indeksy siatki ćwierćstopniowej i bok

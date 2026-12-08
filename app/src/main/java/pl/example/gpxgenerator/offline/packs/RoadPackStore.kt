@@ -47,5 +47,5 @@ class RoadPackStore(private val directory: File) {
         if (pack.file.exists() && !pack.file.delete()) throw IOException("Nie można usunąć kopii paczki")
     }
 
-    private fun info(file: File, meta: RoadPackManifest) = RoadPackInfo(file, meta.name, file.length(), meta.bounds, meta.createdAt)
+    private fun info(file: File, meta: RoadPackManifest) = RoadPackInfo(file, meta.name, file.length(), meta.bounds, meta.createdAt, meta.coveredBounds)
 }

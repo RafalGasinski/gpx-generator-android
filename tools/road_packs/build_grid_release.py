@@ -14,7 +14,7 @@ import re
 import tempfile
 import zipfile
 
-from build_pack import tile_keys
+from build_pack import grid_digest, tile_keys
 
 
 def box(values):
@@ -25,7 +25,7 @@ def box(values):
 def catalog_from_parent(source,plan,output,release,on_pack=None):
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,79}',release):
         raise ValueError('Invalid immutable release ID')
-    if plan['planVersion'] != 1 or plan['packFormatVersion'] != 2:
+    if plan['planVersion'] != 1 or plan['packFormatVersion'] not in (2, 3):
         raise ValueError('Unsupported plan')
     output=Path(output)
     release_dir=output/'releases'/release
@@ -34,7 +34,12 @@ def catalog_from_parent(source,plan,output,release,on_pack=None):
     catalog=dict(schemaVersion=1,release=release,packs=[],regions=[])
     with zipfile.ZipFile(source) as parent:
         meta=json.loads(parent.read('manifest.json'))
-        if meta['version'] != 2 or meta['format'] != 'gpx-generator-road-pack':
+        version = plan['packFormatVersion']
+        if version == 3:
+            if (meta['format'] != 'gpx-generator-tile-store' or meta['version'] != 3
+                    or meta.get('gridSha256') != grid_digest(plan)):
+                raise ValueError('Tile store belongs to a different coverage grid')
+        elif meta['version'] != 2 or meta['format'] != 'gpx-generator-road-pack':
             raise ValueError('Expected v2 parent pack')
         b=meta['bounds']; s,w,n,e=plan['requiredSourceBounds']
         if not (b['minLat']<=s<n<=b['maxLat'] and b['minLon']<=w<e<=b['maxLon']):
@@ -48,6 +53,11 @@ def catalog_from_parent(source,plan,output,release,on_pack=None):
             ps,pw,pn,pe=item['bounds']
             if not (s<=ps<pn<=n and w<=pw<pe<=e) or not item['name'] or len(item['name'])>200:
                 raise ValueError('Invalid pack bounds/name')
+            if version == 3:
+                areas = item['coverage']
+                if not 1 <= len(areas) <= 1024 or any(not (ps <= a < c <= pn and pw <= b < d <= pe)
+                                                          for a, b, c, d in areas):
+                    raise ValueError('Invalid pack coverage')
             if any(key not in indexed for key in tile_keys(item['bounds'])):
                 raise ValueError('Missing source tiles')
         region_ids=set()
@@ -70,6 +80,9 @@ def catalog_from_parent(source,plan,output,release,on_pack=None):
                 target=staged/(item['id']+'.gpxroads')
                 manifest=dict(meta, name=item['name'],bounds=box(item['bounds']),tiles=tiles,
                     createdAt=datetime.now(timezone.utc).isoformat())
+                if version == 3:
+                    manifest.pop('gridSha256')
+                    manifest.update(format='gpx-generator-road-pack', coverage=list(map(box, item['coverage'])))
                 with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as out:
                     for tile in tiles:
                         digest=hashlib.sha256(); count=0
@@ -90,7 +103,9 @@ def catalog_from_parent(source,plan,output,release,on_pack=None):
                 if size>2*1024**3:
                     raise ValueError('Pack exceeds Android size limit; use a finer plan')
                 catalog['packs'].append(dict(id=item['id'],name=item['name'],path='releases/%s/%s.gpxroads'%(release,item['id']),
-                    sizeBytes=size,sha256=digest.hexdigest(),bounds=manifest['bounds'],formatVersion=2))
+                    sizeBytes=size,sha256=digest.hexdigest(),bounds=manifest['bounds'],formatVersion=version))
+                if version == 3:
+                    catalog['packs'][-1]['coverage'] = manifest['coverage']
                 if on_pack is not None:on_pack(len(catalog['packs']))
             catalog['regions']=[dict(id=r['id'],name=r['name'],packIds=r['packIds']) for r in plan['regions']]
             staged.replace(release_dir)

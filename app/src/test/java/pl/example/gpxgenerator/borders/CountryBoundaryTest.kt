@@ -11,6 +11,18 @@ class CountryBoundaryTest {
     private fun country(vararg parts: BoundaryPolygon) = CountryBoundary("PL", "Synthetic", parts.toList())
     private val box = country(BoundaryPolygon(square(0.0,0.0,10.0,10.0)))
 
+    @Test fun `coverage gaps respect diagonal borders holes narrow islands and boundary contact`() {
+        val mainland = BoundaryPolygon(ring(0.0,0.0,10.0,0.0,0.0,10.0,0.0,0.0),
+            listOf(square(1.0,1.0,2.0,2.0)))
+        val c = country(mainland, BoundaryPolygon(square(12.1,1.0,12.10001,1.01)))
+        assertFalse(c.overlapsArea(6.0,5.0,9.0,8.0))
+        assertFalse(c.overlapsArea(5.0,5.0,6.0,6.0))
+        assertTrue(c.overlapsArea(4.99,5.0,9.0,8.0))
+        assertFalse(c.overlapsArea(1.0,1.0,2.0,2.0))
+        assertTrue(c.overlapsArea(11.0,0.0,16.0,4.0))
+        assertFalse(c.overlapsArea(0.0,-2.0,8.0,0.0))
+    }
+
     @Test fun `interior exterior and boundary are distinct`() {
         assertEquals(PointCountryRelation.INSIDE, box.locate(p(5.0,5.0)))
         assertEquals(PointCountryRelation.OUTSIDE, box.locate(p(12.0,5.0)))

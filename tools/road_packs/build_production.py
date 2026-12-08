@@ -6,7 +6,6 @@ must supply every country/region intersecting its rectangle. One source at a tim
 file-backed node index, bounded SQLite cache, disk reserve checked while building.
 """
 import argparse
-import gc
 import hashlib
 import json
 import os
@@ -84,11 +83,94 @@ def fetch(item,directory):
     return target
 
 
-def build(sources_plan,grid_plan,work,output,release):
+def stage_sources(reviewed, work, local_sources=None, *, download_missing=False):
     # Configure libosmium BEFORE importing it or creating its default thread pool.
     for key in ('OSMIUM_POOL_THREADS','OSMIUM_MAX_WORK_QUEUE_SIZE','OSMIUM_MAX_INPUT_QUEUE_SIZE','OSMIUM_MAX_OSMDATA_QUEUE_SIZE'):
         os.environ[key]='1' if key=='OSMIUM_POOL_THREADS' else '2'
     import osmium
+    files=[];timestamp=None;source_meta=[]
+    # Verify source headers and hashes BEFORE accepting a mixed set of snapshots.
+    for source_index,item in enumerate(reviewed['sources']):
+        progress(sourceIndex=source_index+1,sourceCount=len(reviewed['sources']))
+        if local_sources is None or download_missing:
+            path=fetch(item, work/'sources' if local_sources is None else local_sources)
+        else:
+            if not item['id'].replace('-', '').isalnum():
+                raise ValueError('Invalid local source ID')
+            path=local_sources/(item['id']+'.osm.pbf')
+            if not path.is_file() or path.stat().st_size != item['bytes'] or digest(path,'md5') != item['md5']:
+                raise ValueError('Missing or inconsistent local source: '+item['id'])
+        with osmium.io.Reader(str(path)) as reader:
+            current=reader.header().get('osmosis_replication_timestamp')
+        if not current or current != item.get('snapshotTimestamp',current) or (timestamp is not None and current!=timestamp):
+            raise ValueError('Source snapshots differ: '+item['id']+' '+str(current)+' vs '+str(timestamp))
+        timestamp=current
+        source_meta.append(dict(url=item['url'],osmTimestamp=current,sha256=file_sha256(path)))
+        files.append((item,path))
+        print('Source verified:',item['id'],current,flush=True)
+    # Keep a reusable staging database; reruns deduplicate already completed ways.
+    database=work/'roads.sqlite'
+    if database.exists():
+        # PackBuilder initializes schema; resume requires explicitly opening existing schema.
+        builder=PackBuilder.__new__(PackBuilder)
+        import sqlite3
+        builder.db=sqlite3.connect(str(database));builder.bounds=reviewed['bounds']
+        builder.db.execute('PRAGMA journal_mode=WAL');builder.db.execute('PRAGMA cache_size=-16384')
+        builder.count=builder.db.execute('SELECT count(*) FROM ways').fetchone()[0]
+    else:
+        builder=PackBuilder(database,reviewed['bounds'])
+    builder.db.execute('PRAGMA journal_mode=WAL')
+    builder.db.execute('PRAGMA synchronous=NORMAL')
+    completed_file=work/'completed-sources.json'
+    completed=json.loads(completed_file.read_text()) if completed_file.exists() else {}
+    try:
+        for (item,path),meta in zip(files,source_meta):
+            if completed.get(item['id'])==meta['sha256']:
+                print('Already staged:',item['id'],flush=True);continue
+            reserve(work)
+            node_index=work/'nodes.idx'
+            # A previous interrupted index is disposable; source PBF remains reusable.
+            node_index.unlink(missing_ok=True)
+            progress(stage='processing',source=item['id'],indexedNodes=0,stagedWays=builder.count)
+            print('Processing source:',item['id'],flush=True)
+            # The temporary node index grows before the first way arrives.
+            class IndexProgress(osmium.SimpleHandler):
+                indexed = 0
+
+                def node(self, node):
+                    self.indexed += 1
+                    if self.indexed % 65536 == 0:
+                        reserve(work)
+                        progress(indexedNodes=self.indexed)
+
+            monitor = IndexProgress()
+
+            ways = osmium.FileProcessor(str(path), entities=osmium.osm.NODE | osmium.osm.WAY)
+            ways.with_locations('sparse_file_array,' + str(node_index))
+            ways.with_filter(monitor)
+            ways.with_filter(osmium.filter.EntityFilter(osmium.osm.WAY))
+            ways.with_filter(osmium.filter.TagFilter(*[('highway', value) for value in HIGHWAYS]))
+            for checked, way in enumerate(ways):
+                if checked % 10000 == 0:
+                    reserve(work)
+                    progress(stagedWays=builder.count)
+                if any(not ref.location.valid() for ref in way.nodes):
+                    raise ValueError('Missing source nodes: '+str(way.id))
+                builder.add_way(way.id,dict(way.tags),[(r.ref,r.location.y,r.location.x) for r in way.nodes])
+            del ways
+            node_index.unlink(missing_ok=True)
+            builder.db.commit()
+            completed[item['id']]=meta['sha256']
+            temporary=completed_file.with_suffix('.json.part')
+            temporary.write_text(json.dumps(completed,indent=2));temporary.replace(completed_file)
+            print('Staged source:',item['id'],'unique ways:',builder.count,flush=True)
+        return builder, source_meta
+    except BaseException:
+        builder.close()
+        raise
+
+
+def build(sources_plan,grid_plan,work,output,release):
     work=Path(work);work.mkdir(parents=True,exist_ok=True)
     parent=work/'parent.gpxroads'
     reviewed=json.loads(Path(sources_plan).read_text())
@@ -101,71 +183,8 @@ def build(sources_plan,grid_plan,work,output,release):
         raise ValueError('Work directory belongs to another source snapshot; use a new directory')
     stamp.write_text(fingerprint)
     if not parent.exists():
-        files=[];timestamp=None;source_meta=[]
-        # Verify source headers and hashes BEFORE accepting a mixed set of snapshots.
-        for source_index,item in enumerate(reviewed['sources']):
-            progress(sourceIndex=source_index+1,sourceCount=len(reviewed['sources']))
-            path=fetch(item,work/'sources')
-            with osmium.io.Reader(str(path)) as reader:
-                current=reader.header().get('osmosis_replication_timestamp')
-            if not current or (timestamp is not None and current!=timestamp):
-                raise ValueError('Source snapshots differ: '+item['id']+' '+str(current)+' vs '+str(timestamp))
-            timestamp=current
-            source_meta.append(dict(url=item['url'],osmTimestamp=current,sha256=file_sha256(path)))
-            files.append((item,path))
-            print('Source verified:',item['id'],current,flush=True)
-        # Keep a reusable staging database; reruns deduplicate already completed ways.
-        database=work/'roads.sqlite'
-        if database.exists():
-            # PackBuilder initializes schema; resume requires explicitly opening existing schema.
-            builder=PackBuilder.__new__(PackBuilder)
-            import sqlite3
-            builder.db=sqlite3.connect(str(database));builder.bounds=reviewed['bounds']
-            builder.db.execute('PRAGMA journal_mode=WAL');builder.db.execute('PRAGMA cache_size=-16384')
-            builder.count=builder.db.execute('SELECT count(*) FROM ways').fetchone()[0]
-        else:
-            builder=PackBuilder(database,reviewed['bounds'])
-        builder.db.execute('PRAGMA journal_mode=WAL')
-        builder.db.execute('PRAGMA synchronous=NORMAL')
-        completed_file=work/'completed-sources.json'
-        completed=json.loads(completed_file.read_text()) if completed_file.exists() else {}
+        builder,source_meta=stage_sources(reviewed,work)
         try:
-            class Handler(osmium.SimpleHandler):
-                checked=0
-                nodes_checked=0
-                def node(self,node):
-                    self.nodes_checked+=1
-                    if self.nodes_checked%65536==0:
-                        reserve(work)
-                        progress(indexedNodes=self.nodes_checked)
-                def way(self,way):
-                    if way.tags.get('highway') not in HIGHWAYS:
-                        return
-                    self.checked+=1
-                    if self.checked%10000==0:
-                        reserve(work)
-                        progress(stagedWays=builder.count)
-                    if any(not ref.location.valid() for ref in way.nodes):
-                        raise ValueError('Missing source nodes: '+str(way.id))
-                    builder.add_way(way.id,dict(way.tags),[(r.ref,r.location.y,r.location.x) for r in way.nodes])
-            for (item,path),meta in zip(files,source_meta):
-                if completed.get(item['id'])==meta['sha256']:
-                    print('Already staged:',item['id'],flush=True);continue
-                reserve(work)
-                node_index=work/'nodes.idx'
-                # A previous interrupted index is disposable; source PBF remains reusable.
-                node_index.unlink(missing_ok=True)
-                progress(stage='processing',source=item['id'],indexedNodes=0,stagedWays=builder.count)
-                print('Processing source:',item['id'],flush=True)
-                handler=Handler()
-                handler.apply_file(str(path),locations=True,idx='sparse_file_array,'+str(node_index))
-                del handler;gc.collect()
-                node_index.unlink(missing_ok=True)
-                builder.db.commit()
-                completed[item['id']]=meta['sha256']
-                temporary=completed_file.with_suffix('.json.part')
-                temporary.write_text(json.dumps(completed,indent=2));temporary.replace(completed_file)
-                print('Staged source:',item['id'],'unique ways:',builder.count,flush=True)
             reserve(work)
             progress(stage='parent-pack',stagedWays=builder.count)
             print('Writing complete parent pack',flush=True)
@@ -215,7 +234,8 @@ if __name__=='__main__':
         build(args.sources_plan,args.grid_plan,args.work,args.output,args.release)
         if args.android_check:
             progress(stage='android-verification')
-            subprocess.run(['./gradlew',':app:checkProductionRoadRouting','--offline','--max-workers=1'],check=True)
+            subprocess.run(['./gradlew',':app:checkProductionRoadRouting',
+                f'-ProadPackCheckRoot={args.output.resolve()}','--offline','--max-workers=1'],check=True)
             progress(stage='complete',androidVerification='passed')
         else:progress(stage='complete')
     except BaseException as error:

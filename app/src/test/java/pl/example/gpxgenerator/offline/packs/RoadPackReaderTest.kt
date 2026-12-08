@@ -79,6 +79,22 @@ class RoadPackReaderTest {
         assertTrue(graph.roundaboutEdges.isNotEmpty())
     }
 
+    @Test fun `v3 reads roundabouts and rejects gaps inside the pack envelope`() {
+        val west = bounds.copy(maxLon = 20.20)
+        val east = bounds.copy(minLon = 20.30)
+        val file = rewrite(fixture("two-tiles-v2.gpxroads")) { entries ->
+            val meta = Gson().fromJson(entries.getValue("manifest.json").decodeToString(), RoadPackManifest::class.java)
+            entries["manifest.json"] = Gson().toJson(meta.copy(version = 3, coverage = listOf(west, east))).toByteArray()
+        }
+        val manifest = RoadPackReader.inspect(file, verifyContent = true)
+        val data = RoadPackReader.read(listOf(file), west).roads
+        assertTrue(data.hasRoundaboutMetadata)
+        assertTrue(data.ways.single { it.id == 300L }.isRoundabout)
+        val info = RoadPackInfo(file, manifest.name, file.length(), manifest.bounds, manifest.createdAt, manifest.coveredBounds)
+        assertTrue(RoadPackReader.selectFilesForBounds(listOf(info), bounds.copy(minLon = 20.21, maxLon = 20.29)).isEmpty())
+        assertThrows(IOException::class.java) { RoadPackReader.read(listOf(file), bounds) }
+    }
+
     @Test fun `direction access override and gravel preference are retained`() {
         val data = RoadPackReader.read(listOf(fixture()), bounds).roads
         val ways = data.ways.associateBy { it.id }

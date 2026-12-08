@@ -142,7 +142,7 @@ object RouteCandidateGenerator {
         onProgress: (String) -> Unit, generateRoadbook: Boolean,
         borderPolicy: pl.example.gpxgenerator.borders.SchengenBorderPolicy): PreparedGraph {
         RouteMemoryBudget.check("odczyt danych")
-        val offlineData = offlinePacks?.let { RoadPackReader.read(it, bounds, onProgress) }
+        val offlineData = offlinePacks?.let { RoadPackReader.read(it, bounds, borderPolicy, onProgress) }
         val roads = offlineData?.roads ?: OverpassClient.fetchRoadsInBoundingBox(context, bounds, onProgress)
         val dataFinished = System.nanoTime()
         memory.sample()

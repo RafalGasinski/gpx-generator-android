@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 from pathlib import Path
 import struct
 import urllib.request
@@ -44,13 +45,16 @@ def inspect(item):
     with urllib.request.urlopen(urllib.request.Request(url,method='HEAD'),timeout=30) as reply:
         size=int(reply.headers['Content-Length'])
     with urllib.request.urlopen(url+'.md5',timeout=30) as reply:
-        md5=reply.read(4096).decode().split()[0]
+        fields=reply.read(4096).decode().split()
+        if not fields or not re.fullmatch(r'[0-9a-fA-F]{32}', fields[0]):
+            raise ValueError('Invalid source MD5: '+item['id'])
+        md5=fields[0].lower()
     with urllib.request.urlopen(urllib.request.Request(url,headers={'Range':'bytes=0-65535'}),timeout=45) as reply:
         raw=reply.read(65536)
     import osmium
     with osmium.io.Reader(osmium.io.FileBuffer(first_header(raw),'pbf')) as reader:
         timestamp=reader.header().get('osmosis_replication_timestamp')
-    if size<=0 or len(md5)!=32 or not timestamp:
+    if size<=0 or not timestamp:
         raise ValueError('Invalid source metadata')
     print(item['id'],size,timestamp,flush=True)
     return dict(item,bytes=size,md5=md5,snapshotTimestamp=timestamp,status=200)

@@ -7,6 +7,8 @@ import unittest
 import zipfile
 
 from build_grid_release import catalog_from_parent
+from build_pack import PackBuilder
+from check_edge_roads import differences
 from plan_poland import make_plan, cells, buffered, key, NAMES
 
 FIXTURE=Path(__file__).resolve().parents[2]/'app/src/test/resources/roadpacks/two-tiles-v2.gpxroads'
@@ -33,6 +35,40 @@ class GridReleaseTest(unittest.TestCase):
                         self.assertEqual(parent.read(tile['path']),child.read(tile['path']))
             with self.assertRaises(ValueError):
                 catalog_from_parent(FIXTURE,PLAN,work,'pl-test')
+
+    def test_private_store_binds_partial_coverage_and_preserves_binary_roads(self):
+        plan = copy.deepcopy(PLAN)
+        plan['packFormatVersion'] = 3
+        for item in plan['packs']:
+            item['coverage'] = [item['bounds'].copy()]
+        plan['packs'][0]['coverage'][0][3] = 20.2
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            store = root/'store.zip'
+            builder = PackBuilder(root/'roads.sqlite', plan['requiredSourceBounds'])
+            try:
+                points = [(1, 501000000, 201000000), (2, 501000000, 203000000)]
+                builder.add_way(101, {'highway': 'tertiary'}, points)
+                builder.write(store, 'Test', [], grid=plan)
+                original = builder.tile(800, 560)[0]
+                builder.add_way(102, {'highway': 'residential'}, points)
+                modified = builder.tile(800, 560)[0]
+                self.assertEqual([102], list(differences(original, modified, [[50,20,50.2,20.2]])))
+                self.assertEqual([], list(differences(original, modified, [[50,20,50.05,20.2]])))
+            finally:
+                builder.close()
+            catalog = catalog_from_parent(store, plan, root, 'edges')
+            west = catalog['packs'][0]
+            with zipfile.ZipFile(root/west['path']) as pack:
+                manifest = json.loads(pack.read('manifest.json'))
+                self.assertEqual('gpx-generator-road-pack', manifest['format'])
+                self.assertEqual(3, manifest['version'])
+                self.assertEqual(manifest['coverage'], west['coverage'])
+                self.assertEqual(20.2, west['coverage'][0]['maxLon'])
+                self.assertEqual(original, pack.read('tiles/800_560.bin'))
+            plan['packs'][0]['coverage'] = [plan['packs'][0]['bounds']]
+            with self.assertRaisesRegex(ValueError, 'different coverage grid'):
+                catalog_from_parent(store, plan, root/'forged', 'edges')
 
     def test_incomplete_source_and_invalid_plan_never_publish_catalog(self):
         cases=[]

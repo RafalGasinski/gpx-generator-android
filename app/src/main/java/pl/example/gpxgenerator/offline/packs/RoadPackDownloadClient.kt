@@ -101,12 +101,16 @@ class RoadPackDownloadClient(
             throw IOException("Nieprawidłowa suma kontrolna paczki. Pobierz ją ponownie.")
         }
         val manifest = RoadPackReader.inspect(partial)
-        if (manifest.version != pack.formatVersion || manifest.bounds != pack.bounds || manifest.name != pack.name) {
+        if (!matchesCatalog(manifest, pack)) {
             partial.delete()
             throw IOException("Paczka nie odpowiada opisowi regionu")
         }
         return partial
     }
+
+    private fun matchesCatalog(manifest: RoadPackManifest, pack: RemoteRoadPack) =
+        manifest.version == pack.formatVersion && manifest.bounds == pack.bounds &&
+            manifest.name == pack.name && manifest.coveredBounds == pack.coveredBounds
 
     fun installed(pack: RemoteRoadPack, storeDirectory: File, checkpoint: () -> Unit = {}): Boolean {
         val file = File(storeDirectory,pack.fileName)
@@ -119,6 +123,7 @@ class RoadPackDownloadClient(
 
     fun install(pack: RemoteRoadPack, file: File, store: RoadPackStore, checkpoint: () -> Unit = {}): RoadPackInfo {
         val incoming = RoadPackReader.inspect(file)
+        if (!matchesCatalog(incoming, pack)) throw IOException("Paczka nie odpowiada opisowi regionu")
         // Do not install an incompatible snapshot next to overlapping old data.
         for (old in store.packs()) {
             checkpoint()

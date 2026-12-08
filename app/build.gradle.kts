@@ -62,7 +62,7 @@ dependencies {
 
 // Keep real-data profiling opt-in; the normal unit suite stays small and network-independent.
 tasks.withType<Test>().configureEach {
-    if (name == "testDebugUnitTest") exclude("**/RoadMemoryProfile.class", "**/LocalRoadRoutingCheck.class", "**/ProductionRoadPackCheck.class", "**/CountryBoundaryCheck.class", "**/RoadPackReadProfile.class")
+    if (name == "testDebugUnitTest") exclude("**/BorderPackEdgeCheck.class", "**/RoadMemoryProfile.class", "**/LocalRoadRoutingCheck.class", "**/ProductionRoadPackCheck.class", "**/CountryBoundaryCheck.class", "**/RoadPackReadProfile.class")
 }
 tasks.register<Test>("profileRoadMemory") {
     group = "verification"
@@ -95,6 +95,9 @@ tasks.register<Test>("checkLocalRoadRouting") {
 }
 
 
+val roadPackCheckRoot = providers.gradleProperty("roadPackCheckRoot")
+    .orElse("paczki-testowe/r2-production-upload")
+
 // Runs only after production files exist; no downloads and no emulator.
 tasks.register<Test>("checkProductionRoadRouting") {
     group = "verification"
@@ -103,7 +106,12 @@ tasks.register<Test>("checkProductionRoadRouting") {
     classpath = unit.get().classpath
     dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
     include("**/ProductionRoadPackCheck.class")
-    systemProperty("road.production.root", rootProject.file("paczki-testowe/r2-production-upload").absolutePath)
+    providers.gradleProperty("roadEdgeReferenceRoot").orNull?.let { reference ->
+        include("**/BorderPackEdgeCheck.class")
+        systemProperty("road.edge.reference", rootProject.file(reference).absolutePath)
+        systemProperty("road.edge.poland", rootProject.file("app/src/main/assets/borders/pl.boundaries.json").absolutePath)
+    }
+    systemProperty("road.production.root", rootProject.file(roadPackCheckRoot.get()).absolutePath)
     maxHeapSize = "256m"
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
@@ -119,7 +127,7 @@ tasks.register<Test>("checkCountryBoundaries") {
     include("**/CountryBoundaryCheck.class")
     systemProperty("border.check.file", rootProject.file("paczki-testowe/granice-polska/pl-2026-11-30.boundaries.json").absolutePath)
     systemProperty("border.check.assets", rootProject.file("app/src/main/assets/borders").absolutePath)
-    systemProperty("border.check.packs", rootProject.file("paczki-testowe/r2-production-upload").absolutePath)
+    systemProperty("border.check.packs", rootProject.file(roadPackCheckRoot.get()).absolutePath)
     maxHeapSize = "256m"
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true
@@ -134,6 +142,7 @@ tasks.register<Test>("profileRoadPackRead") {
     dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
     include("**/RoadPackReadProfile.class")
     systemProperty("road.read.root", rootProject.file("paczki-testowe").absolutePath)
+    systemProperty("road.production.root", rootProject.file(roadPackCheckRoot.get()).absolutePath)
     maxHeapSize = "256m"
     outputs.upToDateWhen { false }
     testLogging.showStandardStreams = true

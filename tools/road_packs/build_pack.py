@@ -48,6 +48,10 @@ def tile_keys(bounds):
             yield x, y
 
 
+def grid_digest(grid):
+    return hashlib.sha256(json.dumps(grid, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
 class PackBuilder:
     def __init__(self, database, bounds):
         self.bounds = bounds
@@ -129,7 +133,7 @@ class PackBuilder:
                 out.write(struct.pack(">q", ref))
         return out.getvalue(), len(nodes), len(roads)
 
-    def write(self, target, name, sources):
+    def write(self, target, name, sources, *, grid=None):
         if not self.count:
             raise ValueError("No matching roads; refusing to publish an empty pack")
         self.db.commit()
@@ -141,7 +145,9 @@ class PackBuilder:
         try:
             tiles = []
             with zipfile.ZipFile(temporary_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
-                for x, y in tile_keys(self.bounds):
+                keys = tile_keys(self.bounds) if grid is None else sorted({
+                    xy for pack in grid['packs'] for xy in tile_keys(pack['bounds'])})
+                for x, y in keys:
                     payload, nodes, ways = self.tile(x, y)
                     path = "tiles/%s_%s.bin" % (x, y)
                     archive.writestr(path, payload)
@@ -153,6 +159,9 @@ class PackBuilder:
                                 createdAt=datetime.now(timezone.utc).isoformat(), sources=sources, tiles=tiles,
                                 license="ODbL-1.0", attribution="© OpenStreetMap contributors",
                                 licenseUrl="https://www.openstreetmap.org/copyright")
+                if grid is not None:
+                    manifest.update(format='gpx-generator-tile-store', version=3,
+                                    gridSha256=grid_digest(grid))
                 archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, separators=(",", ":")))
             temporary_path.replace(target)
             return manifest

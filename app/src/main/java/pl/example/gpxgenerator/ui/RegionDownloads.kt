@@ -10,6 +10,7 @@ import kotlinx.coroutines.*
 import pl.example.gpxgenerator.generator.LoopRoutePlanner
 import pl.example.gpxgenerator.network.RoadBounds
 import pl.example.gpxgenerator.GeneratorViewModel
+import pl.example.gpxgenerator.borders.CountryBoundaryAssets
 import pl.example.gpxgenerator.offline.packs.*
 import java.io.File
 
@@ -112,26 +113,52 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
         }
     }
 
-    val alreadyCovered = routeBounds.getOrNull()?.let { bounds ->
-        RoadPackReader.covers(bounds,model.offlinePacks.value.map { it.bounds })
-    } ?: false
+    val bounds = routeBounds.getOrNull()
+    val start = model.startPoint.value
+    val schengen = model.allowSchengenCrossings.value
+    val catalog = model.roadCatalog.value
+    val installed = model.offlinePacks.value
+    val installedIds = model.installedCatalogPacks.value
+    val show = model.showRoutePackSuggestion.value
+    var requestCatalog by remember { mutableStateOf(false) }
+    var suggestion by remember(show, start, bounds, schengen, catalog, installed, installedIds) {
+        mutableStateOf<Result<RoutePackSelection>?>(null)
+    }
+    LaunchedEffect(show, start, bounds, schengen, catalog, installed, installedIds) {
+        if (show && start != null && bounds != null) {
+            suggestion = withContext(Dispatchers.IO) {
+                runCatching {
+                    val areas = installed.flatMap { it.coveredBounds }
+                    val policy = if (RoadPackReader.covers(bounds, areas)) null
+                        else CountryBoundaryAssets.policy(app, start, schengen)
+                    RoadPackSelector.select(bounds, catalog, installedIds, areas, policy)
+                }
+            }
+        }
+    }
+    LaunchedEffect(requestCatalog, suggestion, bounds) {
+        if (requestCatalog && (bounds == null || suggestion != null)) {
+            requestCatalog = false
+            if (suggestion?.getOrNull()?.installedCoverage == false && catalog == null &&
+                !model.isLoadingCatalog.value) loadCatalog()
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(enabled = !busy, onClick = {
             model.showRoutePackSuggestion.value = true
-            if (routeBounds.isSuccess && !alreadyCovered && model.roadCatalog.value == null) loadCatalog()
+            requestCatalog = true
         }) { Text("Dobierz dane do aktualnej trasy") }
-        if (model.showRoutePackSuggestion.value) {
-            val bounds = routeBounds.getOrNull()
-            val catalog = model.roadCatalog.value
-            if (bounds == null) Text(routeBounds.exceptionOrNull()?.message ?: "Ustaw punkty trasy.",
+        if (show) {
+            val selection = suggestion?.getOrNull()
+            val error = routeBounds.exceptionOrNull() ?: suggestion?.exceptionOrNull()
+            if (error != null) Text(error.message ?: "Nie udało się sprawdzić pokrycia trasy.",
                 style = MaterialTheme.typography.bodySmall)
-            else if (alreadyCovered) Text("Masz dane dla całego obszaru tej trasy.",style = MaterialTheme.typography.bodySmall)
-            else if (catalog != null) {
-                val selection = RoadPackSelector.select(bounds,catalog,model.installedCatalogPacks.value,
-                    model.offlinePacks.value.map { it.bounds })
+            else if (selection == null) Text("Sprawdzanie pokrycia trasy…", style = MaterialTheme.typography.bodySmall)
+            else {
                 when {
                     selection.installedCoverage -> Text("Masz dane dla całego obszaru tej trasy.",style = MaterialTheme.typography.bodySmall)
+                    catalog == null -> Unit
                     !selection.availableCoverage -> Text("Katalog nie obejmuje całego obszaru tej trasy. Zmień punkty lub wybierz Overpass.",
                         style = MaterialTheme.typography.bodySmall,color = MaterialTheme.colorScheme.error)
                     else -> {

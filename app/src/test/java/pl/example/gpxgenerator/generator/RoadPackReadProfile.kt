@@ -13,10 +13,11 @@ class RoadPackReadProfile {
     private val end = GeoPoint(49.6892,19.2058)
     @Test fun comparesProductionAndLegacyPack() {
         val root = File(requireNotNull(System.getProperty("road.read.root")))
-        val catalog = RoadPackCatalogCodec.parse(File(root,"r2-production-upload/catalog/regions.json").readText())
-        val files = catalog.packs.map { File(root,"r2-production-upload/${it.path}") }
-        val installed = catalog.packs.map { pack -> RoadPackInfo(File(root,"r2-production-upload/${pack.path}"),
-            pack.name,pack.sizeBytes,pack.bounds,"profile") }
+        val releaseDir = File(requireNotNull(System.getProperty("road.production.root")))
+        val catalog = RoadPackCatalogCodec.parse(File(releaseDir,"catalog/regions.json").readText())
+        val files = catalog.packs.map { File(releaseDir,it.path) }
+        val installed = catalog.packs.map { pack -> RoadPackInfo(File(releaseDir,pack.path),
+            pack.name,pack.sizeBytes,pack.bounds,"profile",pack.coveredBounds) }
         val production = profile("production-selected",RoadPackReader.selectFilesForBounds(installed,RoadBounds.around(start,end)))
         assertTrue("Installed-file selection changed GPX geometry",production==profile("production-all-installed",files))
         assertTrue("Production and legacy GPX geometry differ",production==profile("beskidy",listOf(File(root,"beskidy-test.gpxroads"))))

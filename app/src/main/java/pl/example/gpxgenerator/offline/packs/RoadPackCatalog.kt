@@ -6,7 +6,9 @@ import pl.example.gpxgenerator.network.RoadBounds
 import java.io.IOException
 
 data class RemoteRoadPack(val id: String, val name: String, val path: String, val sizeBytes: Long,
-    val sha256: String, val bounds: RoadBounds, val formatVersion: Int) {
+    val sha256: String, val bounds: RoadBounds, val formatVersion: Int,
+    val coverage: List<RoadBounds>? = null) {
+    val coveredBounds get() = coverage ?: listOf(bounds)
     val fileName get() = "download-$id.gpxroads"
 }
 data class RoadRegion(val id: String, val name: String, val packIds: List<String>)
@@ -17,6 +19,13 @@ object RoadPackCatalogCodec {
     const val MAX_BYTES = 1024 * 1024
     const val MAX_PACK_BYTES = 2L * 1024 * 1024 * 1024
     private val idPattern = Regex("[a-z0-9][a-z0-9-]{0,79}")
+    internal fun parseBounds(box: JsonObject): RoadBounds {
+        fun coordinate(name: String) = box.get(name).also { require(it.isJsonPrimitive && it.asJsonPrimitive.isNumber) }.asDouble
+        val b = RoadBounds(coordinate("minLat"), coordinate("minLon"), coordinate("maxLat"), coordinate("maxLon"))
+        require(b.minLat >= -90 && b.maxLat <= 90 && b.minLat < b.maxLat)
+        require(b.minLon >= -180 && b.maxLon <= 180 && b.minLon < b.maxLon)
+        return b
+    }
     fun parse(json: String): RoadPackCatalog = try {
         require(json.toByteArray(Charsets.UTF_8).size <= MAX_BYTES)
         val root = JsonParser.parseString(json).asJsonObject
@@ -38,14 +47,12 @@ object RoadPackCatalogCodec {
             }
             val bytes = obj.number("sizeBytes").also { require(it in 1..MAX_PACK_BYTES) }
             val hash = obj.string("sha256").also { require(Regex("[0-9a-f]{64}").matches(it)) }
-            require(obj.number("formatVersion") == 2L)
-            val box = obj.getAsJsonObject("bounds")
-            val bounds = RoadBounds(box.get("minLat").asDouble,box.get("minLon").asDouble,
-                box.get("maxLat").asDouble,box.get("maxLon").asDouble)
-            require(bounds.minLat.isFinite() && bounds.maxLat.isFinite() && bounds.minLon.isFinite() && bounds.maxLon.isFinite())
-            require(bounds.minLat >= -90 && bounds.maxLat <= 90 && bounds.minLat < bounds.maxLat)
-            require(bounds.minLon >= -180 && bounds.maxLon <= 180 && bounds.minLon < bounds.maxLon)
-            RemoteRoadPack(key,name(obj.string("name")),path,bytes,hash,bounds,2)
+            val version = obj.number("formatVersion").also { require(it in 2L..3L) }.toInt()
+            val bounds = parseBounds(obj.getAsJsonObject("bounds"))
+            val coverage = obj.get("coverage")?.asJsonArray?.also { require(it.size() in 1..1024) }
+                ?.map { parseBounds(it.asJsonObject) }
+            RoadPackReader.validateCoverage(version, bounds, coverage)
+            RemoteRoadPack(key,name(obj.string("name")),path,bytes,hash,bounds,version,coverage)
         }
         require(packs.map { it.id }.toSet().size == packs.size)
         val known = packs.map { it.id }.toSet()
