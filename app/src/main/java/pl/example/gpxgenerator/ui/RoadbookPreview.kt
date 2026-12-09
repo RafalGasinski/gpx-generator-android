@@ -27,13 +27,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 @Composable
-fun RoadbookPreview(book: Roadbook, generationTimeMs: Long) {
+fun RoadbookPreview(book: Roadbook) {
     var open by rememberSaveable(book) { mutableStateOf(false) }
     var selected by rememberSaveable(book) { mutableIntStateOf(-1) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Roadbook", style = MaterialTheme.typography.titleMedium)
-            Text("${book.instructions.size} instrukcji · ${km(book.totalDistanceKm)} km · %.2f s".format(Locale.US, generationTimeMs / 1000.0))
+            Text("${book.instructions.size} instrukcji · ${km(book.totalDistanceKm)} km")
             Button(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("Otwórz roadbook") }
         }
     }

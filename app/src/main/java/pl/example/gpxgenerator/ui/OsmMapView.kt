@@ -9,13 +9,17 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint as OsmGeoPoint
 import org.osmdroid.views.MapView
@@ -38,6 +42,8 @@ fun OsmMapView(
     onPointSelected: (GeoPoint) -> Unit,
     onStartPointSet: ((GeoPoint) -> Unit)? = null,
     onEndPointSet: ((GeoPoint) -> Unit)? = null,
+    focusRequest: GeoPoint? = null,
+    onFocusHandled: () -> Unit = {},
     viaPoints: List<ViaMapPoint> = emptyList(),
     selectedViaId: Long? = null,
     onViaPointSet: (Long, GeoPoint) -> Unit = { _, _ -> },
@@ -45,6 +51,9 @@ fun OsmMapView(
     modifier: Modifier = Modifier.fillMaxWidth().height(320.dp).clipToBounds()
 ) {
     val darkTheme = LocalAppDarkTheme.current
+    val cameraLat = rememberSaveable { mutableDoubleStateOf(startPoint?.latitude ?: 49.9961) }
+    val cameraLon = rememberSaveable { mutableDoubleStateOf(startPoint?.longitude ?: 20.0358) }
+    val cameraZoom = rememberSaveable { mutableDoubleStateOf(7.5) }
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -53,9 +62,22 @@ fun OsmMapView(
                 setTileSource(TileSourceFactory.MAPNIK)
                 setMultiTouchControls(true)
                 zoomController.setVisibility(org.osmdroid.views.CustomZoomButtonsController.Visibility.NEVER)
-                controller.setZoom(7.5)
-                val center = startPoint ?: GeoPoint(49.9961, 20.0358)
-                controller.setCenter(OsmGeoPoint(center.latitude, center.longitude))
+                controller.setZoom(cameraZoom.doubleValue)
+                controller.setCenter(OsmGeoPoint(cameraLat.doubleValue, cameraLon.doubleValue))
+                addMapListener(object : MapListener {
+                    override fun onScroll(event: ScrollEvent): Boolean {
+                        if (width > 0 && height > 0) {
+                            val center = mapCenter
+                            cameraLat.doubleValue = center.latitude
+                            cameraLon.doubleValue = center.longitude
+                        }
+                        return false
+                    }
+                    override fun onZoom(event: ZoomEvent): Boolean {
+                        cameraZoom.doubleValue = event.zoomLevel
+                        return false
+                    }
+                })
             }
         },
         update = { map ->
@@ -113,6 +135,11 @@ fun OsmMapView(
             endPoint?.let { addMarker(it, "M", "Meta", Color.rgb(185, 28, 28), MapSelectionMode.SET_END) {
                 point -> onEndPointSet?.invoke(point) ?: onPointSelected(point)
             } }
+            focusRequest?.let {
+                map.controller.setZoom(15.0)
+                map.controller.setCenter(OsmGeoPoint(it.latitude, it.longitude))
+                onFocusHandled()
+            }
             map.invalidate()
         }
     )

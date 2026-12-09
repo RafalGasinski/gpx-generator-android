@@ -10,7 +10,7 @@ import java.net.ConnectException
 import java.net.Socket
 import java.net.URI
 
-class GpxStudioTransferTest {
+class BrowserGpxTransferTest {
     private val gpx = buildString {
         append("""<gpx version="1.1" creator="test" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Pętla</name><trkseg>""")
         for (i in 1..8000) append("""<trkpt lat="0" lon="0.$i"/>""")
@@ -37,7 +37,7 @@ class GpxStudioTransferTest {
 
     @Test fun onlyEditorReceivesTheWholeFile() = runBlocking {
         val ready = CompletableDeferred<URI>()
-        val done = async { GpxStudioTransfer.deliver(gpx) { ready.complete(localFile(it)) } }
+        val done = async { BrowserGpxTransfer.deliver(WebGpxTarget.STUDIO, gpx) { ready.complete(localFile(it)) } }
         val uri = ready.await()
         assertTrue(request(uri, "GET", "https://example.org").decodeToString().startsWith("HTTP/1.1 404"))
         assertTrue(request(uri.resolve("/unknown.gpx"), "GET", "https://gpx.studio").decodeToString().startsWith("HTTP/1.1 404"))
@@ -52,13 +52,36 @@ class GpxStudioTransferTest {
         Unit
     }
 
+    @Test fun mapyImportLinksDirectlyToTheTrackAndOnlyMapyCanReadIt() = runBlocking {
+        val ready = CompletableDeferred<String>()
+        val done = async {
+            BrowserGpxTransfer.deliver(WebGpxTarget.MAPY, gpx) { ready.complete(it) }
+        }
+        val link = URI(ready.await())
+        assertEquals("https://mapy.com/fnc/v1/gpx", link.toString().substringBefore('?'))
+        assertTrue(link.rawQuery.startsWith("url=http%3A%2F%2F"))
+        val file = URI(link.query.removePrefix("url="))
+        assertEquals("127.0.0.1", file.host)
+        assertTrue(file.path.endsWith(".gpx"))
+        assertTrue(request(file, "GET", "https://gpx.studio").decodeToString().startsWith("HTTP/1.1 404"))
+        val preflight = request(file, "OPTIONS", "https://mapy.com").decodeToString()
+        assertTrue(preflight.startsWith("HTTP/1.1 204"))
+        assertTrue(preflight.contains("Access-Control-Allow-Origin: https://mapy.com\r\n"))
+        val head = request(file, "HEAD", "https://mapy.com").decodeToString()
+        assertTrue(head.contains("Content-Length: ${gpx.size}\r\n"))
+        assertEquals("", head.substringAfter("\r\n\r\n"))
+        val response = request(file, "GET", "https://mapy.com").decodeToString()
+        assertEquals(gpx.decodeToString(), response.substringAfter("\r\n\r\n"))
+        assertTrue(done.await())
+    }
+
     @Test fun unopenedLinkExpires() = runBlocking {
-        assertFalse(GpxStudioTransfer.deliver(gpx, 100) {})
+        assertFalse(BrowserGpxTransfer.deliver(WebGpxTarget.STUDIO, gpx, 100) {})
     }
 
     @Test fun cancellingWhileBrowserIsWaitingClosesTheListener() = runBlocking {
         val ready = CompletableDeferred<URI>()
-        val job = async { GpxStudioTransfer.deliver(gpx) { ready.complete(localFile(it)) } }
+        val job = async { BrowserGpxTransfer.deliver(WebGpxTarget.STUDIO, gpx) { ready.complete(localFile(it)) } }
         val uri = ready.await()
         Socket(uri.host, uri.port).use { job.cancelAndJoin() }
         assertThrows(ConnectException::class.java) { Socket(uri.host, uri.port).close() }

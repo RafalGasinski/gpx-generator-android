@@ -16,6 +16,7 @@ import pl.example.gpxgenerator.GeneratorViewModel
 import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.gpx.GpxExporter
 import pl.example.gpxgenerator.routing.WebExportRequest
+import pl.example.gpxgenerator.routing.WebGpxTarget
 import pl.example.gpxgenerator.routing.WebNavHelper
 import pl.example.gpxgenerator.routing.WebToolInfo
 
@@ -55,7 +56,7 @@ fun WebExportActions(candidate: RouteCandidate, model: GeneratorViewModel) {
     }
 
     fun export(tool: WebToolInfo) {
-        model.cancelStudioTransfer()
+        model.cancelBrowserTransfer()
         model.pendingWebExport = WebExportRequest(tool,candidate)
         model.isExportingWeb.value = true
         try { save.launch("trasa_motocyklowa.gpx") }
@@ -70,12 +71,19 @@ fun WebExportActions(candidate: RouteCandidate, model: GeneratorViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Edytory WWW", style = MaterialTheme.typography.titleSmall)
         val tools = WebNavHelper.WEB_TOOLS
-        Button(onClick = {
-            model.openGpxStudio(candidate) { url -> WebNavHelper.openEditor(app, url) }
-        }, enabled = !model.isExportingWeb.value, modifier = Modifier.fillMaxWidth()) {
-            Text("Otwórz ślad w gpx.studio")
+        WebGpxTarget.entries.forEach { target ->
+            Button(onClick = {
+                model.openWebGpx(target, candidate) { url ->
+                    when (target) {
+                        WebGpxTarget.MAPY -> WebNavHelper.openBrowser(app, url)
+                        WebGpxTarget.STUDIO -> WebNavHelper.openEditor(app, url)
+                    }
+                }
+            }, enabled = !model.isExportingWeb.value, modifier = Modifier.fillMaxWidth()) {
+                Text("Otwórz ślad w ${target.label}")
+            }
         }
-        Text("Jeśli przeglądarka poprosi o dostęp do urządzenia lub sieci lokalnej, zezwól, aby wczytać ślad.",
+        Text("Import w Mapy.com wymaga zalogowania. Jeśli przeglądarka zapyta o dostęp do sieci lokalnej, zezwól na pobranie śladu z telefonu.",
             style = MaterialTheme.typography.bodySmall)
         Text("Ręczny import pliku", style = MaterialTheme.typography.titleSmall)
         Text("Wybierz serwis i zapisz GPX, np. w Pobranych. W Mapy.com zaloguj się i wybierz Narzędzia → Importuj GPX. W gpx.studio wybierz Plik → Otwórz.",

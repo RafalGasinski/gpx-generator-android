@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -12,24 +13,14 @@ import pl.example.gpxgenerator.GeneratorViewModel
 import pl.example.gpxgenerator.offline.packs.RoadPackStore
 import android.content.Intent
 import android.net.Uri
-import java.io.File
 
 @Composable
-fun OfflineRoadSource(model: GeneratorViewModel, onSourceChanged: () -> Unit) {
+fun OfflineRoadSource(model: GeneratorViewModel, store: RoadPackStore, onSourceChanged: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext
-    val store = remember(app) { RoadPackStore(File(app.filesDir, "road_packs")) }
     val settings = remember(app) { app.getSharedPreferences("road_source", Context.MODE_PRIVATE) }
     val scope = model.taskScope
-    val busy = model.isLoadingCatalog.value || model.isLoading.value || model.isImportingMap.value || model.isClearingCache.value
-
-    LaunchedEffect(Unit) {
-        if (!model.roadSourceInitialized.value) {
-            model.offlinePacks.value = withContext(Dispatchers.IO) { store.packs() }
-            model.useOfflineRoads.value = settings.getBoolean("offline_packs", false)
-            model.roadSourceInitialized.value = true
-        }
-    }
+    val busy = !model.roadSourceInitialized.value || model.isLoadingCatalog.value || model.isLoading.value || model.isImportingMap.value || model.isClearingCache.value
 
     fun selectOffline(value: Boolean) {
         model.useOfflineRoads.value = value
@@ -42,9 +33,9 @@ fun OfflineRoadSource(model: GeneratorViewModel, onSourceChanged: () -> Unit) {
             Text("Źródło danych drogowych", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = !model.useOfflineRoads.value, onClick = { selectOffline(false) },
-                    enabled = !busy, label = { Text("Overpass") })
+                    enabled = !busy, label = { Text("Online") })
                 FilterChip(selected = model.useOfflineRoads.value, onClick = { selectOffline(true) },
-                    enabled = !busy, label = { Text("Paczki OSM offline") })
+                    enabled = !busy, label = { Text("Offline") })
             }
             if (model.useOfflineRoads.value) {
                 Text("Wybierz regiony z listy i pobierz je na telefon. Zainstalowane dane działają offline. " +
@@ -52,8 +43,18 @@ fun OfflineRoadSource(model: GeneratorViewModel, onSourceChanged: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall)
                 Text("Podkład mapy i wyszukiwanie miejsc nadal mogą korzystać z internetu.",
                     style = MaterialTheme.typography.bodySmall)
-                RegionDownloads(model, store, onSourceChanged = onSourceChanged, onInstalled = { selectOffline(true) })
-                model.offlinePacks.value.forEach { map ->
+                val installed = model.offlinePacks.value
+                var showFiles by rememberSaveable { mutableStateOf(false) }
+                if (installed.isEmpty()) {
+                    Text("Brak pobranych map.")
+                } else {
+                    Text("Mapy na telefonie · %.1f MB".format(installed.sumOf { it.sizeBytes } / 1_000_000.0),
+                        style = MaterialTheme.typography.titleSmall)
+                    TextButton(onClick = { showFiles = !showFiles }) {
+                        Text(if (showFiles) "Ukryj pliki map" else "Pokaż pliki map (${installed.size})")
+                    }
+                }
+                if (showFiles) installed.forEach { map ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("${map.name} (%.1f MB)".format(map.sizeBytes / 1_000_000.0),
                             modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -77,7 +78,7 @@ fun OfflineRoadSource(model: GeneratorViewModel, onSourceChanged: () -> Unit) {
                         }) { Text("Usuń paczkę") }
                     }
                 }
-                if (model.offlinePacks.value.isEmpty()) Text("Nie pobrano jeszcze regionów.")
+                RegionDownloads(model, store, onSourceChanged = onSourceChanged, onInstalled = { selectOffline(true) })
                 if (model.isImportingMap.value) Text(model.importProgress.value)
                 TextButton(onClick = {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.openstreetmap.org/copyright")))

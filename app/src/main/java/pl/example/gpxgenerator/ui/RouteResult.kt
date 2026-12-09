@@ -1,0 +1,238 @@
+package pl.example.gpxgenerator.ui
+
+import android.widget.Toast
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import pl.example.gpxgenerator.GeneratorViewModel
+import pl.example.gpxgenerator.generator.RouteCandidate
+import pl.example.gpxgenerator.gpx.GpxExporter
+import pl.example.gpxgenerator.routing.*
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, appsList: List<NavAppInfo>) {
+    val context = LocalContext.current
+    val scope = model.taskScope
+    var isError by model.isError
+    var statusMessage by model.statusMessage
+
+    Text("%.1f km".format(candidate.estimatedDistanceKm), style = MaterialTheme.typography.headlineMedium)
+    candidate.roadbook?.let { RoadbookPreview(it) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (appsList.isNotEmpty()) {
+                Text(
+                    text = "Otwórz w aplikacji",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                val primaryApp = appsList.first()
+                val otherApps = appsList.drop(1)
+
+                Button(
+                    onClick = {
+                        val (_, uri) = GpxExporter.saveGpxFile(context, candidate)
+                        if (primaryApp.isOsmAnd) {
+                            scope.launch {
+                                val req = RouteRequest(
+                                    start = candidate.start,
+                                    end = candidate.end,
+                                    intermediates = candidate.viaPoints,
+                                    profile = "motorcycle"
+                                )
+                                val res = OsmAndHelper.handoffRoute(context, req, uri)
+                                when (res) {
+                                    is RouteHandoffResult.Success -> {
+                                        isError = false
+                                        statusMessage = res.message
+                                    }
+                                    is RouteHandoffResult.Failed -> {
+                                        isError = true
+                                        statusMessage = res.reason
+                                    }
+                                }
+                            }
+                        } else {
+                            val msg = NavAppDetector.openInApp(context, primaryApp, uri)
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Otwórz w ${primaryApp.displayName}")
+                }
+
+                if (otherApps.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        otherApps.forEach { app ->
+                            OutlinedButton(
+                                onClick = {
+                                    val (_, uri) = GpxExporter.saveGpxFile(context, candidate)
+                                    val msg = NavAppDetector.openInApp(context, app, uri)
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            ) {
+                                Text(app.displayName)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            WebExportActions(candidate, model)
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // Uniwersalny Przycisk Udostępniania GPX
+            OutlinedButton(
+                onClick = {
+                    val (_, uri) = GpxExporter.saveGpxFile(context, candidate)
+                    GpxExporter.shareGpxFile(context, uri)
+                    Toast.makeText(context, "Zapisano plik GPX do udostępnienia.", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Udostępnij plik GPX")
+            }
+        }
+    }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "Ukryj diagnostykę trasy" else "Pokaż diagnostykę trasy")
+    }
+    if (expanded) RouteDiagnostics(candidate)
+}
+
+@Composable
+private fun RouteDiagnostics(candidate: RouteCandidate) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = "• Geometria drogi GPX: ${candidate.trackPointCount} punktów śladu (<trkpt>)",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "• Trasę dopasowano do drogi: start %.0f m, meta %.0f m od pinezek. GPX zaczyna się i kończy na drodze.".format(
+                candidate.startSnapDistanceKm * 1000,
+                candidate.endSnapDistanceKm * 1000
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        if (candidate.viaPoints.isNotEmpty()) {
+            Text("• Via po kolei: " + candidate.viaSnapDistancesKm.mapIndexed { index, distance ->
+                "${index + 1}: %.0f m od pinezki".format(distance * 1000)
+            }.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+        }
+
+        val payloadKb = candidate.payloadSizeBytes / 1024.0
+        val payloadMb = payloadKb / 1024.0
+        val payloadText = if (candidate.offlineDiagnostics != null) {
+            "0 B (drogi z lokalnych paczek OSM)"
+        } else if (candidate.fromCache) {
+            "0 KB (Odczytano z pamięci podręcznej)"
+        } else if (payloadMb >= 1.0) {
+            "%.2f MB (%d B)".format(payloadMb, candidate.payloadSizeBytes)
+        } else {
+            "%.1f KB (%d B)".format(payloadKb, candidate.payloadSizeBytes)
+        }
+
+        val totalSec = candidate.executionTimeMs / 1000.0
+        val fetchSec = candidate.fetchTimeMs / 1000.0
+
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "🌐 Odczytana treść HTTP (wszystkie próby): $payloadText",
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                )
+                candidate.heapUsage?.let { heap ->
+                    val mib = 1024.0 * 1024.0
+                    Text(
+                        text = "🧠 Sterta Java/Kotlin: przed %.1f MiB → po %.1f MiB (różnica %+.1f MiB)".format(
+                            heap.beforeBytes / mib, heap.afterBytes / mib, heap.differenceBytes / mib),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Text(
+                        text = "Zaobserwowane maksimum: %.1f MiB; limit sterty: %.0f MiB (próbki co %d ms)".format(
+                            heap.sampledMaxBytes / mib, heap.limitBytes / mib, heap.intervalMs),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text("Pomiar sterty całej aplikacji; nie obejmuje pamięci natywnej. Krótkie skoki mogą nie trafić w próbkę.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    text = "⏱️ Czas łączny: %.2f s | Przygotowanie danych: %.2f s".format(totalSec, fetchSec),
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
+                )
+                Text(
+                    text = "Granice: %.3f s | Budowanie grafu: %.3f s | Dopasowanie punktów: %.3f s | A*: %.3f s".format(
+                        candidate.borderPreparationTimeMs / 1000.0, candidate.graphBuildTimeMs / 1000.0, candidate.snapTimeMs / 1000.0, candidate.aStarTimeMs / 1000.0),
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    text = if (candidate.graphAreaInsideBorders) "Granice grafu: cały obszar dozwolony"
+                        else "Granice grafu: kontrola poszczególnych odcinków",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                candidate.offlineDiagnostics?.let { diagnostics ->
+                    SelectionContainer {
+                        Text(diagnostics.describe(), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                candidate.overpassDiagnostics?.let { diagnostics ->
+                    diagnostics.download?.let { download ->
+                        Text(
+                            text = "Obszar: ${download.completedParts}/${download.plannedParts} fragmentów " +
+                                "(z cache ${download.cachedParts}, pobrane ${download.downloadedParts})",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    diagnostics.cache?.let { cache ->
+                        Text(text = cache.summary(), style = MaterialTheme.typography.bodySmall)
+                    }
+                    var showDetails by rememberSaveable { mutableStateOf(false) }
+                    TextButton(onClick = { showDetails = !showDetails }) {
+                        Text(if (showDetails) "Ukryj szczegóły pobierania" else "Szczegóły pobierania")
+                    }
+                    if (showDetails) {
+                        SelectionContainer {
+                            Text(
+                                text = diagnostics.describe() + if (candidate.fromCache) "\nCache — bez prób HTTP." else "",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        candidate.roadbook?.let {
+            Text("Generowanie roadbooka: %.2f s".format(candidate.roadbookTimeMs / 1000.0),
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

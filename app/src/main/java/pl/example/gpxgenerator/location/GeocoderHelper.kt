@@ -2,6 +2,8 @@ package pl.example.gpxgenerator.location
 
 import android.content.Context
 import android.location.Geocoder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -24,23 +26,29 @@ object GeocoderHelper {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
+    suspend fun findWithAndroid(context: Context, query: String): List<SearchResultAddress> =
+        runInterruptible(Dispatchers.IO) {
+            if (!Geocoder.isPresent()) return@runInterruptible emptyList()
+            try {
+                @Suppress("DEPRECATION")
+                val addresses = Geocoder(context, Locale.getDefault()).getFromLocationName(query.trim(), 5)
+                addresses.orEmpty().mapNotNull { address ->
+                    val name = address.getAddressLine(0) ?: address.locality ?: address.featureName
+                    if (name.isNullOrBlank() || !address.hasLatitude() || !address.hasLongitude()) null
+                    else SearchResultAddress(name, GeoPoint(address.latitude, address.longitude))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
     suspend fun findAddress(context: Context, query: String): List<SearchResultAddress> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext emptyList()
-
-        // 1. Natywny Android Geocoder
-        runCatching {
-            val geocoder = Geocoder(context, Locale.getDefault())
-            val addresses = geocoder.getFromLocationName(trimmed, 5)
-            if (!addresses.isNullOrEmpty()) {
-                return@withContext addresses.mapNotNull { addr ->
-                    val line = addr.getAddressLine(0) ?: addr.locality ?: addr.featureName
-                    if (line != null) {
-                        SearchResultAddress(line, GeoPoint(addr.latitude, addr.longitude))
-                    } else null
-                }
-            }
-        }
+        val native = findWithAndroid(context, trimmed)
+        if (native.isNotEmpty()) return@withContext native
 
         // 2. Fallback: OpenStreetMap Nominatim API
         runCatching {

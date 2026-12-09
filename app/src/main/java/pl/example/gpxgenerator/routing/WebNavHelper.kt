@@ -13,7 +13,7 @@ data class WebToolInfo(
 object WebNavHelper {
 
     val WEB_TOOLS = listOf(
-        WebToolInfo("gpx_studio", "gpx.studio", GpxStudioTransfer.EDITOR),
+        WebToolInfo("gpx_studio", "gpx.studio", "${WebGpxTarget.STUDIO.origin}/app"),
         WebToolInfo("mapy_cz_web", "Mapy.com", "https://mapy.com/pl/gpx"),
         WebToolInfo("kurviger_web", "Kurviger Web", "https://kurviger.de"),
         WebToolInfo("tomtom_mydrive", "TomTom MyDrive", "https://mydrive.tomtom.com"),
@@ -22,18 +22,21 @@ object WebNavHelper {
     )
 
     fun openEditor(context: Context, url: String) {
-        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        // Prefer a browser for WWW buttons even if the native app owns the domain.
+        try {
+            openBrowser(context, url)
+        } catch (_: android.content.ActivityNotFoundException) {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    fun openBrowser(context: Context, url: String) {
+        // Use the browser selector even when an installed navigation app owns the domain.
+        val browser = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        // Prefer a browser for WWW buttons even if the native app owns the domain.
-        val browser = Intent(view).apply {
-            selector = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER)
-        }
-        try {
-            context.startActivity(browser)
-        } catch (_: android.content.ActivityNotFoundException) {
-            context.startActivity(view)
-        }
+        context.startActivity(browser)
     }
 }
 

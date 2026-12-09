@@ -16,7 +16,7 @@ fun LoopRouteEditor(model: GeneratorViewModel) {
                 FilterChip(selected = !model.loopMode.value, enabled = enabled, label = { Text("Start → Meta") },
                     onClick = { model.loopMode.value = false; model.currentCandidate.value = null; model.statusMessage.value = null })
                 FilterChip(selected = model.loopMode.value, enabled = enabled, label = { Text("Pętla") },
-                    onClick = { model.loopMode.value = true; model.mapSelectionMode.value = MapSelectionMode.SET_START
+                    onClick = { model.endSearch.clear(); model.loopMode.value = true; model.mapSelectionMode.value = MapSelectionMode.SET_START
                         model.currentCandidate.value = null; model.statusMessage.value = null })
             }
             if (model.loopMode.value) {

@@ -3,6 +3,7 @@ package pl.example.gpxgenerator.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -14,15 +15,12 @@ import pl.example.gpxgenerator.borders.CountryBoundaryAssets
 import pl.example.gpxgenerator.offline.packs.*
 import java.io.File
 
+/** Keep checksum checks tied to changed files/catalog rather than visits to the Maps tab. */
 @Composable
-fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
-                    onSourceChanged: () -> Unit, onInstalled: () -> Unit) {
+fun ObserveInstalledRegions(model: GeneratorViewModel) {
     val app = LocalContext.current.applicationContext
-    val directory = remember(app) { File(app.filesDir,"road_packs") }
-    val client = remember(app) { RoadPackDownloadClient(File(app.cacheDir,"road_pack_downloads")) }
-    val busy = model.isLoading.value || model.isImportingMap.value || model.isClearingCache.value || model.isLoadingCatalog.value
-    val scope = model.taskScope
-
+    val directory = remember(app) { File(app.filesDir, "road_packs") }
+    val client = remember(app) { RoadPackDownloadClient(File(app.cacheDir, "road_pack_downloads")) }
     LaunchedEffect(model.offlinePacks.value, model.roadCatalog.value, model.isImportingMap.value) {
         val catalog = model.roadCatalog.value
         if (catalog != null && !model.isImportingMap.value) {
@@ -32,6 +30,16 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
             }
         }
     }
+}
+
+@Composable
+fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
+                    onSourceChanged: () -> Unit, onInstalled: () -> Unit) {
+    val app = LocalContext.current.applicationContext
+    val directory = remember(app) { File(app.filesDir,"road_packs") }
+    val client = remember(app) { RoadPackDownloadClient(File(app.cacheDir,"road_pack_downloads")) }
+    val busy = model.isLoading.value || model.isImportingMap.value || model.isClearingCache.value || model.isLoadingCatalog.value
+    val scope = model.taskScope
 
     fun loadCatalog() {
         scope.launch {
@@ -68,12 +76,12 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
                             if (percent != lastPercent) {
                                 lastPercent = percent
                                 model.regionDownloadFraction.value = bytes.toFloat()/pack.sizeBytes
-                                model.importProgress.value = "${index+1}/${missing.size}: ${pack.name} — $percent%"
+                                model.importProgress.value = "Pobieranie map · ${index + 1}/${missing.size} · $percent%"
                             }
                         }
                         job.ensureActive()
                         model.regionDownloadFraction.value = null
-                        model.importProgress.value = "Sprawdzanie i instalacja: ${pack.name}"
+                        model.importProgress.value = "Instalowanie mapy · ${index + 1}/${missing.size}"
                         client.install(pack,file,store) { job.ensureActive() }
                     }
                     model.installedCatalogPacks.value = model.installedCatalogPacks.value + pack.id
@@ -120,7 +128,8 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
     val installed = model.offlinePacks.value
     val installedIds = model.installedCatalogPacks.value
     val show = model.showRoutePackSuggestion.value
-    var requestCatalog by remember { mutableStateOf(false) }
+    var requestCatalog by rememberSaveable { mutableStateOf(false) }
+    var showRegions by rememberSaveable { mutableStateOf(false) }
     var suggestion by remember(show, start, bounds, schengen, catalog, installed, installedIds) {
         mutableStateOf<Result<RoutePackSelection>?>(null)
     }
@@ -170,14 +179,20 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
             }
         }
 
-        OutlinedButton(onClick = { loadCatalog() }, enabled = !busy) {
-            Text(if (model.isLoadingCatalog.value) "Pobieranie listy..." else
-                if (model.roadCatalog.value == null) "Wybierz region do pobrania" else "Odśwież listę regionów")
+        OutlinedButton(onClick = {
+            showRegions = !showRegions || catalog == null
+            if (showRegions && catalog == null) loadCatalog()
+        }, enabled = !busy) {
+            Text(when {
+                model.isLoadingCatalog.value -> "Pobieranie listy…"
+                showRegions && catalog != null -> "Ukryj regiony"
+                else -> "Wybierz region do pobrania"
+            })
         }
         model.catalogError.value?.let { Text(it, color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall) }
-        model.roadCatalog.value?.let { catalog ->
-            Text("Regiony do pobrania", style = MaterialTheme.typography.titleSmall)
+        if (showRegions && catalog != null) {
+            TextButton(onClick = { loadCatalog() }, enabled = !busy) { Text("Odśwież listę regionów") }
             Text("Regiony mogą współdzielić paczki. Raz pobrane pliki nie są pobierane ponownie.", style = MaterialTheme.typography.bodySmall)
             for (region in catalog.regions) {
                 val packs = catalog.packs.filter { it.id in region.packIds }
