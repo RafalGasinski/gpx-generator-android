@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit
 
 /** Process-wide managed heap, not per-route allocation, native memory or Android PSS. */
 data class HeapUsage(val beforeBytes: Long, val afterBytes: Long, val sampledMaxBytes: Long,
-    val limitBytes: Long, val intervalMs: Long) {
+    val limitBytes: Long, val intervalMs: Long, val stageMaxBytes: Map<String, Long> = emptyMap()) {
     val differenceBytes: Long get() = afterBytes - beforeBytes
 }
 
@@ -15,17 +15,30 @@ internal class HeapRecorder(private val readBytes: () -> Long, private val limit
                             private val intervalMs: Long) {
     private val before = readBytes()
     private var maximum = before
+    private var stage = "Przygotowanie"
+    private val stageMaxima = linkedMapOf(stage to before)
     private var finished: HeapUsage? = null
 
     @Synchronized fun sample() {
-        if (finished == null) maximum = maxOf(maximum, readBytes())
+        if (finished == null) {
+            val used = readBytes()
+            maximum = maxOf(maximum, used)
+            stageMaxima[stage] = maxOf(stageMaxima[stage] ?: 0L, used)
+        }
+    }
+
+    @Synchronized fun beginStage(name: String) {
+        sample()
+        stage = name
+        sample()
     }
 
     @Synchronized fun finish(): HeapUsage {
         finished?.let { return it }
+        sample()
         val after = readBytes()
         maximum = maxOf(maximum, after)
-        return HeapUsage(before, after, maximum, limitBytes, intervalMs).also { finished = it }
+        return HeapUsage(before, after, maximum, limitBytes, intervalMs, stageMaxima.toMap()).also { finished = it }
     }
 }
 
@@ -39,6 +52,7 @@ internal class HeapMonitor : Closeable {
     private val sampling = executor.scheduleAtFixedRate({ recorder.sample() }, INTERVAL_MS, INTERVAL_MS, TimeUnit.MILLISECONDS)
 
     fun sample() = recorder.sample()
+    fun beginStage(name: String) = recorder.beginStage(name)
     fun finish(): HeapUsage {
         close()
         return recorder.finish()

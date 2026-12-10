@@ -1029,3 +1029,101 @@ nieutwardzonych. To test JVM, nie pomiar pamięci telefonu.
 - Białoruś, Rosja i Ukraina są poza dozwolonym terenem w obu ustawieniach Schengen. Czytnik i dobór paczek sprawdzają, czy odsłonięty fragment prostokąta zapytania ma część wspólną z wnętrzem dozwolonego kraju. Obejmuje to również wąskie występy, wyspy i otwory w wielokątach. Dla punktów wybranych na potrzeby testu Sokółka–Kuźnica (53.402, 23.500 i 53.511, 23.648) cała polska część ma pokrycie. Około 0,65% prostokąta pozostaje poza zasięgiem danych po stronie białoruskiej. Odczyt działa w obu ustawieniach Schengen. Usunięcie paczki obejmującej polski start nadal wywołuje błąd.
 - Trasa krajowa Sokółka–Kuźnica zachowała wszystkie 418 punktów GPX wydania odniesienia. Zgodne są też Hajnówka–Białowieża (458), Frombork–Braniewo (208), odcinek drogi OSM 286420387 w rejonie Krościenka (26) i domyślna Kraków–Żywiec (4428 punktów, 100,587 km). Dla osobnej pary Ustrzyki Dolne–Krościenko oba wydania zgłaszają brak połączenia po drogach bocznych przy wyłączonym szutrze. Weryfikacja rzeczywistych przejazdów PL–DE/CZ/SK/LT przeszła na JVM.
 - Katalog testowy znajduje się w `.artifacts/production/pilot-border/eight-release/catalog/regions.json`. R2 nadal udostępnia poprzednie wydanie. Do testu nowych plików na urządzeniu potrzeba udostępnić osobny katalog testowy lub dostarczyć dane do aplikacji testowej. Publiczny katalog v3 wymaga uprzedniej aktualizacji aplikacji.
+
+## Plan wyznaczania długich tras na słabszych telefonach (2026-12-10)
+
+- Użytkownik na razie testuje aktualną optymalizację. Poniższe to uzgodniony kierunek dalszej implementacji, bez wdrażania teraz trybu etapowego.
+- Na starszym telefonie Kraków–Kielce (144 km) zużyło około 180 MB RAM. Kraków–Radom po usunięciu stałego limitu węzłów zakończyło się OOM. Testy użytkownika dotyczą paczek pl-2026-12-01. Te pomiary nie są jeszcze kalibracją modelu pamięci.
+- Przed odczytem całego grafu oszacować szczyt pamięci na podstawie limitu sterty aplikacji, obszaru i dostępnych metadanych dróg. Uwzględnić pamięć bazową, etapy odczytu, budowania grafu i routingu oraz margines. Długość trasy sama nie wystarcza. Liczniki fragmentów mogą zawierać duplikaty i drogi poza zapytaniem, dlatego nie stosować ich surowej sumy jako bezwzględnego progu. Skalibrować ocenę pomiarami i uniknąć poprzedniej zbyt rygorystycznej odmowy na podstawie chwilowo zajętej sterty.
+- Przy przewidywanym przekroczeniu budżetu wyświetlić ostrzeżenie o ryzyku braku pamięci. Dla trasy bez via wymagać bliższej mety lub dodania punktów via, które umożliwią mniejsze etapy. Ocena jest prognozą, więc komunikat powinien mówić o przewidywanym przekroczeniu pamięci.
+- Dla tras z via przewidzieć dwa tryby: całość na wspólnym grafie oraz etapami (start → via 1 → kolejne via → meta). Przy przewidywanym przeciążeniu wspólnego grafu wymusić tryb etapowy z widoczną informacją dla użytkownika.
+- Każdy etap ma własny obszar danych, odczyt, graf i routing. Zachować ślad ukończonego etapu i zwolnić referencje do jego danych roboczych przed rozpoczęciem następnego. Obecne via korzystają z jednego wspólnego grafu i nie realizują tego podziału.
+- Sprawdzać budżet każdego etapu. Samo dodanie via nie gwarantuje zmniejszenia największego obszaru. Jeśli pojedynczy etap nadal jest zbyt duży, wskazać go i wymagać kolejnego via lub zmiany punktów.
+- Na styku etapów uzgodnić wspólny punkt dopasowania na drodze, z uwzględnieniem kierunku i dostępu. Zachować ciągłość śladu. Dobór via przez użytkownika może zmienić przebieg względem obliczenia całości.
+- Wynik może pozostać jednym GPX połączonym z obliczonych etapów. Dwa pliki nie są wymagane do oszczędzania RAM. Decyzję o dodatkowym eksporcie etapów podjąć przy projektowaniu UI.
+- Walidacja ma objąć zgodność kosztów i ograniczeń dróg, ciągłość i legalność styku etapów, via na drogach jednokierunkowych, anulowanie, brak częściowego wyniku przedstawionego jako kompletna trasa oraz pomiary szczytu pamięci na kolejnych etapach. Przypadki użytkownika do powtórzenia to Kraków–Kielce i Kraków–Radom.
+
+## Pomiary telefonu po wcześniejszym filtrowaniu dróg (2026-12-10)
+
+- Użytkownik potwierdził maksimum około 140 MB dla Kraków–Żywiec i 170 MB dla Kraków–Kielce. Kraków–Radom nadal kończy się crashem na etapie budowania grafu. Wcześniejszy zgłoszony przypadek Radomia zakończył się OOM. Brak nowego logu crasha, więc bezpośrednia przyczyna ostatniej próby pozostaje niepotwierdzona. Ostatnie wskazane wydanie paczek w testach to pl-2026-12-01.
+- Kolejny obszar analizy pamięci to budowanie grafu i współistnienie danych źródłowych z kolekcjami roboczymi. Plan trybu etapowego pozostaje do późniejszej implementacji.
+
+## Odchudzenie budowania grafu przed pomiarami etapów (2026-12-10)
+
+- Czytnik paczek używa ReleasableNodeMap, która po przekazaniu własnych danych do CompactLongMap zwalnia również tablicę źródłowej HashMap. Kompaktowanie owned usuwa wpisy źródłowe w trakcie przenoszenia. Publiczny build zachowuje dane wejściowe.
+- Liczenie stopni grafu zapisuje kolejność pierwszych wystąpień w IntArray. GraphNodeOrder odtwarza kolejność iteracji dawnej HashMap przez zliczanie kubełków. Dla potencjalnych kubełków drzewiastych stosuje oryginalną HashMap, aby zachować kolejność także przy kolizjach. Kolejność wpływa na dopasowanie i musi zostać zachowana.
+- Przeszło 326 testów jednostkowych, test produkcyjny na 209 paczkach oraz build APK. Trasa domyślna nadal ma 4428 punktów i 100,58715812394955 km; porównanie śladów filtrowanego i pełnego odczytu przeszło. Wynik oszczędności RAM na telefonie pozostaje do pomiaru na tych samych paczkach i ustawieniach. Porównać Kraków–Żywiec (wcześniej 140 MB), Kraków–Kielce (170 MB), Kraków–Radom (crash przy budowaniu grafu). Plan partycji pozostaje kolejnym etapem po pomiarach.
+
+## Regresja RAM i wycofanie odchudzenia budowy grafu (2026-12-10)
+
+- Pomiar użytkownika po ostatniej zmianie: Kraków–Żywiec 163 MB (wcześniej 140 MB), Kraków–Kielce 189 MB (wcześniej 170 MB), Kraków–Radom nadal crash. Oczekiwana oszczędność nie potwierdziła się.
+- Analiza danych produkcyjnej trasy: dla filtrowanych 473 921 węzłów początkowa pojemność mapy kolejności wynosi 524 288; jeden kubełek zawiera 8 identyfikatorów. GraphNodeOrder używał przy tym progu kosztownej ścieżki HashMap razem z dodatkowymi tablicami. To rzeczywisty narzut tej implementacji; dokładnej przyczyny całej różnicy maksimum na Androidzie nie zmierzono.
+- Wycofano ostatni pakiet zmian budowy grafu: GraphNodeOrder, ReleasableNodeMap i stopniowe usuwanie wpisów przy kompaktowaniu. Powrócono do reprezentacji z pomiaru 140/170 MB. Wcześniejsze filtrowanie dróg według preferencji i pomiary etapów pozostają wdrożone. Ponowne wyniki RAM wymagają pomiaru na telefonie. Nie uznawać poprzedniego wpisu o odchudzeniu budowania grafu za stan bieżący.
+- Plan dalszy: wykorzystać pomiary do oszacowania budżetu; tryb etapowy według zapisanego planu. Dalsza przebudowa reprezentacji grafu wymaga porównania rzeczywistego maksimum przed wdrożeniem.
+
+## Pomiar po wycofaniu zmian budowy grafu (2026-12-10)
+
+- Użytkownik podał Kraków–Żywiec 150 MB i Kraków–Kielce 185 MB. Poprzednia wersja eksperymentalna miała odpowiednio 163/189 MB, a wcześniejszy pomiar odniesienia 140/170 MB. Wycofanie nie przywróciło pełnego wcześniejszego wyniku w pomiarach. Brak danych o liczbie powtórzeń, pamięci przed generowaniem oraz maksimach poszczególnych etapów dla tej próby; różnicy nie można w całości przypisać konkretnej implementacji. Brak nowego wyniku Radomia.
+- Do kalibracji dynamicznego budżetu potrzebne są liczniki węzłów i dróg oraz maksima etapów z tych samych prób. Sama długość GPX i łączne maksimum nie wystarczają do modelu prognozy. Dane z telefonu służą do kalibracji, a nie do deklarowania gwarancji ochrony przed OOM.
+
+## Powtórzone pomiary Kraków–Kielce (2026-12-10)
+
+- Użytkownik wykonał trzy próby; po wcześniejszych 185 MB podał dodatkowo 187 i 174 MB. Zaobserwowany zakres to 174–187 MB. Czytnik raportuje w zaokrągleniu 519 000 węzłów i 54 000 dróg. Dane te opisują cały proces aplikacji i nie określają kosztu samego grafu.
+- Rozrzut 13 MB ogranicza interpretację niewielkich różnic między implementacjami. Do przyszłego modelu budżetu przyjąć górny obserwowany zakres z marginesem i sprawdzać limit sterty urządzenia. Jeden obszar nie wystarcza do liniowej prognozy według liczby węzłów; potrzebne są kolejne porównywalne próbki i uwzględnienie krawędzi oraz skoków pojemności kolekcji.
+
+## Ręczny tryb wyznaczania etapami (2026-12-10)
+
+- Wdrożono pierwszy krok planu. Dla otwartej trasy z 1–5 via dostępny jest wybór Całość / Etapami. Domyślna jest Całość; ustawienie zachowuje ViewModel przy obrocie ekranu. Tryb etapowy jest wybierany ręcznie. Automatyczna ocena budżetu i wymuszanie podziału są kolejnym etapem po pomiarach.
+- Każdy etap ma osobny obszar danych, dobór lokalnych paczek i graf. Stos funkcji wytwarzającej graf kończy się przed następnym etapem. Zachowywany jest ślad, mały opis projekcji końca na drodze, gotowe instrukcje roadbooka i diagnostyka. Zwolnienie referencji umożliwia naturalny GC; bez System.gc i largeHeap. Działa przez istniejącą ścieżkę odczytu paczek lub Overpass.
+- RoadAnchor przekazuje dokładną projekcję końca, identyfikatory skierowanego segmentu i współrzędne jego końców. Następny etap rozpoczyna się w tym samym punkcie na tym samym segmencie. Brak segmentu, zmieniona geometria lub brak połączenia kończą obliczenie z błędem etapu. Nie dodaje się prostego łącznika. Wyszukiwanie połączonej sieci może dostosować metę etapu, zachowując zakotwiczony start.
+- Wynik stanowi jeden GPX z jednym śladem i punktami via. Roadbook powstaje osobno dla każdego grafu i jest łączony z przesunięciem kilometrażu, indeksów i numerów instrukcji; na styku jest instrukcja Via. Zmiana przebiegu i wyliczonego dystansu względem wspólnego grafu jest możliwa. Suma statystyk odczytu obejmuje powtórne wczytania na styku etapów i ma odpowiedni opis w UI.
+- Szczegóły wyniku zawierają czas, maksimum sterty, maksima faz i liczniki danych dla każdego etapu oraz ogólny pomiar całego zadania. Brak częściowego wyniku prezentowanego jako gotowa trasa przy błędzie; anulowanie i błąd braku pokrycia zachowują swój typ.
+- Przeszło 331 testów jednostkowych, build oraz 3 testy produkcyjne JVM offline (limit sterty zadania 256 MiB). Sprawdzono dokładny styk projekcji, zmienioną kolejność grafów, drogi jednokierunkowe, brak wspólnego segmentu, zmienioną geometrię, pięć via, anulowanie, błąd pokrycia, pojedynczy GPX i scalenie roadbooka. Test zachowania ViewModel obejmuje tryb etapowy.
+- Rzeczywiste paczki pl-2026-12-02: Kraków–Żywiec z via wybranym z połowy śladu dał 4428 punktów i 100,73244552073879 km; grafy etapów miały 207 570 i 72 880 węzłów. Całość nadal ma 4428 punktów i 100,58715812394955 km. Różnice dystansu są dopuszczalne w trybie etapowym.
+- Dodatkowy rzeczywisty przypadek testowy: start 49.9961,20.0358, via Kielce 50.8661,20.6286, meta Radom 51.4027,21.1471, bez szutru. Wynik 232,83982616236395 km, 2 etapy po 515 475 i 235 080 węzłów, dokładny styk śladu potwierdzony. To współrzędne dobrane do testu; użytkownik nie podał dokładnych punktów swoich prób. Potrzebny pomiar urządzenia, w tym RAM i stabilność UI; lokalny test JVM nie jest pomiarem pamięci Androida.
+
+## Autouzupełnianie punktów via (2026-12-10)
+
+- Via używają wspólnego AddressSearchField, tak jak start i meta. Sugestie po 500 ms i od 3 znaków korzystają z lokalnego indeksu miejscowości i dotychczasowego geokodera Androida, z tym samym ograniczeniem pokrycia. Pełne wyszukiwanie odbywa się po Szukaj. Współrzędne via są nadal rozpoznawane i ustawiane bez wyszukiwania nazwy po naciśnięciu przycisku.
+- Każde via ma własny AddressSearch w ViewModel, powiązany ze stabilnym ID. Wybór wyniku ustawia pinezkę i żąda wyśrodkowania mapy. Edycja, ustawienie z mapy, usunięcie via i reset anulują odpowiednie zapytania; rozpoczęcie generowania czyści wyszukiwania via. Zmiana kolejności zachowuje przypisanie podpowiedzi.
+- Przeszło 333 testów jednostkowych, w tym niezależność wyszukiwań via po zmianie kolejności i odrzucenie spóźnionego wyniku usuniętego punktu. Zachowanie UI pozostaje do sprawdzenia na urządzeniu.
+
+## Próba largeHeap przed kalibracją budżetu (2026-12-10)
+
+- Na wyraźną prośbę użytkownika włączono android:largeHeap=true w manifeście aplikacji. To zmienia wcześniejszy stan bez largeHeap. Celem jest sprawdzenie dostępnego przydziału na Nokii 7.1 przed ustaleniem progów wymuszania trybu etapowego.
+- Limit w istniejącym pomiarze nadal pochodzi z Runtime.maxMemory(). Diagnostyka wyniku pokazuje dodatkowo ActivityManager.memoryClass i largeMemoryClass, aby zestawić standardowy, rozszerzony i rzeczywisty limit. Przydział Nokii po aktualizacji wymaga odczytu na urządzeniu. Nie zakładać konkretnej wartości ani że rozszerzony limit gwarantuje powodzenie dłuższej trasy.
+- Dotychczasowe pomiary Kielc 169–200 MB i crash Radomia były wykonane przy zgłaszanej stercie 256 MiB. Pomiary nowego APK należy oznaczać jako largeHeap. Przed automatycznym przełączaniem na etapy użytkownik porównuje zwykły tryb Całość i zużycie pamięci przy nowym przydziale.
+
+## Pomiary telefonu z largeHeap (2026-12-10)
+
+- Użytkownik potwierdził przydział sterty 512 MiB po włączeniu largeHeap. Kraków–Radom wygenerowano w trybie Całość, bez via; zgłoszone maksimum 415 MB. Brak podanych liczników węzłów/dróg dla tej próby; wydanie paczek i ustawienie szutru nie zostały ponownie potwierdzone.
+- Kolejny pomiar Kraków–Warszawa: długość 334 km, zgłoszone maksimum doszło do 512 MB, aplikacja nie uległa awarii. Kontekst dotyczy próby długiej trasy z largeHeap; użytkownik nie podał dodatkowych szczegółów tej próby. To przypadek graniczny, nie dowód bezpiecznej obsługi wszystkich tras tej długości. Wartość na ekranie jest zaokrąglana, a maksimum pochodzi z próbkowania sterty.
+- Przy kalibracji wymuszania etapów uwzględnić zapas przed granicą sterty. Udana próba przy odczycie bliskim limitu nie gwarantuje następnej alokacji ani stabilności kolejnych generowań. Nie wyprowadzać progu kilometrów z jednej trasy; potrzebne są liczniki danych, maksima faz i powtórzenia.
+
+## Czarny obszar po klawiaturze i zmianie zakładek (2026-12-10)
+
+- Użytkownik zgłosił czarny prostokąt ograniczający obszar roboczy na każdej zakładce po kilku przejściach. Rozmiar pasował do klawiatury; dokładnej kolejności nie zna. Przyczyna pierwotnego objawu nie została odtworzona.
+- Zmiana zakładki, także programatyczna, usuwa teraz fokus i chowa klawiaturę. Manifest jawnie ustawia windowSoftInputMode=adjustResize. AppTheme stosuje ustawienia pasków systemowych przez LaunchedEffect(dark), przy zmianie motywu.
+- Build przeszedł. Test na emulatorze API 37 potwierdził czterokrotne otwarcie klawiatury w Start i zamknięcie po przejściu kolejno Mapy, Wynik, Opcje, Mapy. Zrzut końcowy zweryfikowano, bez czarnego obszaru wielkości klawiatury. To test zachowania poprawki; usunięcie pierwotnego błędu na Nokii wymaga potwierdzenia użytkownika.
+
+## Referencja graniczna Kraków–Warszawa dla budżetu (2026-12-10)
+
+- Użytkownik podał dla trasy 334 km z largeHeap: 1 924 347 węzłów, 212 770 dróg; sterta przed 25 MB, po 498 MB, maksimum 512 MB; maksimum budowy grafu 503 MB, routingu 512 MB. Trasa ukończona bez crasha. Wartości podane przez użytkownika w MB, ekran raportuje MiB.
+- To przypadek graniczny dla limitu sterty 512 MiB. Budżet wyznaczania całości musi obejmować routing po zbudowaniu grafu i pamięć bazową. Dla tej próby szczyt routingu jest o około 9 MiB wyższy od maksimum budowy grafu.
+- Proponowany wcześniej testowy budżet 85% sterty daje 435,2 MiB. Czysto proporcjonalne przeskalowanie przy bazie 25 MiB daje około 1,62 mln węzłów lub 179 tys. dróg przy proporcjach tej referencji. Jest to rachunek orientacyjny, bez potwierdzonego modelu, a nie gotowy próg produkcyjny.
+- Ostrożny punkt startowy do testów dla sterty 512 MiB to ostrzeżenie/podział przy około 1,5 mln scalonych węzłów lub 160 tys. zachowanych dróg. Takie progi wymagają weryfikacji względem Radomia i ponownych pomiarów. Nie są jeszcze zaimplementowane ani zatwierdzone jako docelowe.
+- Ważny efekt kolekcji: CompactLongMap przy obciążeniu do 75% zwiększa pojemność z 2 097 152 do 4 194 304 po przekroczeniu 1 572 864 węzłów. Koszt pamięci rośnie skokowo. Nie wyprowadzać jednej stałej liczby bajtów na węzeł i nie przenosić progów z diagnostyki odczytu na surowe sumy manifestów (zawierają duplikaty oraz dane poza zapytaniem i przed filtrowaniem).
+
+## Progi zasobów przed budowaniem grafu (2026-12-10)
+
+- Wdrożono na prośbę użytkownika dwa poziomy ograniczenia. Dla rzeczywistej sterty 512 MiB ostrzeżenie zaczyna się przy co najmniej 1 500 000 scalonych węzłów LUB 160 000 dróg. Twarde odcięcie obowiązuje POWYŻEJ 1 924 347 węzłów LUB 212 770 dróg. Dokładna referencja Warszawy pozostaje w przedziale warunkowym. Progi są skalowane liniowo przez Runtime.maxMemory()/512 MiB, także dla urządzeń z większym przydziałem. Wartości są początkową kalibracją empiryczną.
+- Sprawdzenie następuje po odczycie/scaleniu danych i przed budową grafu. Dotyczy lokalnych paczek oraz Overpass. Nie jest zabezpieczeniem przed OOM podczas samego odczytu ani gwarancją, że każda dopuszczona trasa zmieści się w pamięci. Nie używa sum liczników manifestów zamiast rzeczywistych danych.
+- Przedział ostrzegawczy wymaga potwierdzenia Wyznacz GPX mimo ryzyka albo wyboru Podziel na etapy. Roadbook jest blokowany w generatorze, łącznie z kosztownymi metadanymi grafu i historią A*. Ostrzeżenie pozostaje w wyniku. Wybranie samego GPX wyłącza checkbox roadbooka. Oczekiwanie na decyzję jest odejmowane od czasu obliczeń.
+- W twardym przedziale graf nie powstaje i brak możliwości potwierdzenia kontynuacji. Dialog kieruje do ustawienia etapów. Gdy nie ma via, tworzy pusty pierwszy punkt do ustawienia. Istniejące via są zachowywane. Dla za dużej pętli wymagane jest zmniejszenie obszaru albo przejście na otwartą trasę z via.
+- Ograniczenia działają również na każdy graf w trybie etapowym. Za duży etap jest oznaczony numerem i wymaga dodatkowego podziału. Jeśli dowolny etap ma wyłączony roadbook, cały wynik jest GPX z wyłączonym roadbookiem, aby nie eksportować częściowych instrukcji. Późniejsze etapy nie generują wtedy roadbooka.
+- Potwierdzenie jest przechowywane w ViewModel i czeka poza głównym wątkiem. Generowanie działa w runInterruptible; zamknięcie/zmiana formularza anuluje oczekiwanie. Wybranie podziału nie wyświetla kolejnego zbędnego potwierdzenia ostrzeżenia.
+- Przeszło 343 testów jednostkowych oraz 3 testy paczek produkcyjnych JVM. Testy obejmują granice progów, równość z referencją, brak obejścia odcięcia, niezależne limity dróg i węzłów, skalowanie 256/512/1024 MiB, wymuszenie etapu i brak częściowego roadbooka. Interakcje dialogów i progi na Nokii wymagają testu urządzenia.
+
+## Test roadbooka Kraków–Radom–Warszawa (2026-12-10)
+
+- Użytkownik potwierdził udane wyznaczenie etapowe Kraków–Radom–Warszawa z roadbookiem, z via w Radomiu. Nie podał maksimów RAM ani liczników dla etapów. Informacja nadeszła podczas wdrażania nowych progów i przed przekazaniem zaktualizowanego APK, więc potwierdza działanie trybu etapowego i roadbooka, nie waliduje jeszcze nowej polityki progów. W przyszłej kalibracji uwzględnić ten działający przypadek i uzyskać diagnostykę poszczególnych etapów, jeśli nowe progi go ograniczą.

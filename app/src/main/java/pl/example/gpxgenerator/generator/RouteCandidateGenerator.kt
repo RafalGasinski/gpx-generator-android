@@ -1,6 +1,9 @@
 package pl.example.gpxgenerator.generator
 
 import pl.example.gpxgenerator.memory.RouteMemoryBudget
+import pl.example.gpxgenerator.memory.RouteResourcePolicy
+import pl.example.gpxgenerator.memory.RouteResourceLevel
+import pl.example.gpxgenerator.memory.RouteResourceAssessment
 import pl.example.gpxgenerator.roadbook.Roadbook
 import pl.example.gpxgenerator.roadbook.RoadbookGenerator
 import android.content.Context
@@ -43,7 +46,12 @@ data class RouteCandidate(
     val roadbook: Roadbook? = null,
     val roadbookTimeMs: Long = 0,
     val borderPreparationTimeMs: Long = 0,
-    val graphAreaInsideBorders: Boolean = false
+    val graphAreaInsideBorders: Boolean = false,
+    val endAnchor: RoadAnchor? = null,
+    val stages: List<RouteStageReport> = emptyList(),
+    val resourceWarning: RouteResourceAssessment? = null,
+    val roadbookSuppressed: Boolean = false,
+    val resourceConfirmationTimeMs: Long = 0
 )
 
 object RouteCandidateGenerator {
@@ -58,8 +66,29 @@ object RouteCandidateGenerator {
         loopPlan: LoopRoutePlanner.Plan? = null,
         captureTraversals: Boolean = false,
         generateRoadbook: Boolean = false,
+        staged: Boolean = false,
+        startAnchor: RoadAnchor? = null,
+        confirmResourceWarning: (RouteResourceAssessment) -> Boolean = { false },
         onProgress: (String) -> Unit = {}
     ): RouteCandidate = RouteMemoryBudget.run {
+        if (staged) {
+            require(loopPlan == null && viaPoints.isNotEmpty()) { "Tryb etapowy wymaga punktów via i trasy otwartej." }
+            require(startAnchor == null)
+            val installed = offlinePacks?.map { file ->
+                val meta = RoadPackReader.inspect(file)
+                pl.example.gpxgenerator.offline.packs.RoadPackInfo(file, meta.name, file.length(),
+                    meta.bounds, meta.createdAt, meta.coveredBounds)
+            }
+            var stageRoadbook = generateRoadbook
+            return@run StagedRoutePlanner.generate(start, end, viaPoints, preferences, onProgress) { from, to, anchor, progress ->
+                val selected = installed?.let { RoadPackReader.selectFilesForBounds(it, RoadBounds.around(from, to)) }
+                generateRealRoadRoute(context, from, to, preferences, selected,
+                    captureTraversals = captureTraversals, generateRoadbook = stageRoadbook,
+                    startAnchor = anchor, confirmResourceWarning = confirmResourceWarning, onProgress = progress).also {
+                    if (it.roadbookSuppressed) stageRoadbook = false
+                }
+            }
+        }
         HeapMonitor().use { memory ->
             val t0 = System.nanoTime()
             require(viaPoints.size <= ViaRoutePlanner.MAX_VIA_POINTS) { "Maksymalnie ${ViaRoutePlanner.MAX_VIA_POINTS} punktów via." }
@@ -72,29 +101,33 @@ object RouteCandidateGenerator {
             borderPolicy.validateStop(end, "Meta")
             val borderPreparationMs = (System.nanoTime() - t0) / 1_000_000
             val bounds = loopPlan?.bounds ?: RoadBounds.around(listOf(start) + viaPoints + end)
-            val prepared = prepareGraph(context, bounds, preferences, offlinePacks, memory, onProgress, generateRoadbook, borderPolicy)
+            memory.beginStage("Odczyt danych")
+            val prepared = prepareGraph(context, bounds, preferences, offlinePacks, memory, onProgress, generateRoadbook, borderPolicy, confirmResourceWarning)
 
             onProgress("🔍 Wyznaczanie optymalnej ścieżki A* po drogach bocznych...")
-            val collectEdges = captureTraversals || generateRoadbook
+            memory.beginStage("Dopasowanie i routing")
+            val collectEdges = captureTraversals || prepared.roadbookEnabled
             val loop = loopPlan?.let { LoopRoutePlanner.findPath(prepared.graph, it, captureTraversals = collectEdges, onProgress = onProgress) }
-            val roadRoute = loop?.route ?: ViaRoutePlanner.findPath(prepared.graph, start, end, viaPoints, adaptStops = true, captureTraversals = collectEdges, onProgress = onProgress)
+            val roadRoute = loop?.route ?: ViaRoutePlanner.findPath(prepared.graph, start, end, viaPoints,
+                adaptStops = true, captureTraversals = collectEdges, onProgress = onProgress, startAnchor = startAnchor)
             val pathResult = roadRoute.path
             borderPolicy.validateRoute(pathResult.pathPoints)
 
             val routingFinished = System.nanoTime()
-            val roadbook = if (generateRoadbook) {
+            memory.beginStage("Roadbook i wynik")
+            val roadbook = if (prepared.roadbookEnabled) {
                 onProgress("Przygotowanie instrukcji roadbooka...")
                 RoadbookGenerator.generate(prepared.graph, pathResult, roadRoute.viaPathIndices)
             } else null
             val t2 = System.nanoTime()
-            val roadbookTime = if (generateRoadbook) (t2 - routingFinished) / 1_000_000 else 0L
+            val roadbookTime = if (prepared.roadbookEnabled) (t2 - routingFinished) / 1_000_000 else 0L
             RouteMemoryBudget.check("przygotowanie wyniku na mapie", pathResult.pathPoints.size * 80L)
             val heapUsage = memory.finish()
 
             val fullRoadPoints = pathResult.pathPoints
-            val totalTime = (t2 - t0) / 1_000_000
+            val totalTime = (t2 - t0 - prepared.confirmationTimeNs) / 1_000_000
             val fetchTime = (prepared.dataFinishedNs - t0) / 1_000_000
-            val routerTime = (routingFinished - prepared.dataFinishedNs) / 1_000_000
+            val routerTime = (routingFinished - prepared.dataFinishedNs - prepared.confirmationTimeNs) / 1_000_000
 
             onProgress("✅ Sukces! Wyznaczono trasę w %.2f s.".format(totalTime / 1000.0))
 
@@ -126,7 +159,11 @@ object RouteCandidateGenerator {
                 roadbook = roadbook,
                 roadbookTimeMs = roadbookTime,
                 borderPreparationTimeMs = borderPreparationMs,
-                graphAreaInsideBorders = prepared.graphAreaInsideBorders
+                graphAreaInsideBorders = prepared.graphAreaInsideBorders,
+                endAnchor = roadRoute.endAnchor,
+                resourceWarning = prepared.resourceWarning,
+                roadbookSuppressed = generateRoadbook && !prepared.roadbookEnabled,
+                resourceConfirmationTimeMs = prepared.confirmationTimeNs / 1_000_000
             )
         }
     }
@@ -134,30 +171,39 @@ object RouteCandidateGenerator {
     private data class PreparedGraph(val graph: OsmRoadGraph, val fromCache: Boolean,
         val payloadSizeBytes: Long, val overpassDiagnostics: OverpassDiagnostics?,
         val offlineDiagnostics: RoadPackReadStats?, val dataFinishedNs: Long, val graphBuildTimeMs: Long,
-        val graphAreaInsideBorders: Boolean)
+        val graphAreaInsideBorders: Boolean, val roadbookEnabled: Boolean,
+        val resourceWarning: RouteResourceAssessment?, val confirmationTimeNs: Long)
 
     /** Keep source way lists out of the routing stack once the graph has been constructed. */
     private fun prepareGraph(context: Context, bounds: RoadBounds,
         preferences: RoutePreferences, offlinePacks: List<File>?, memory: HeapMonitor,
         onProgress: (String) -> Unit, generateRoadbook: Boolean,
-        borderPolicy: pl.example.gpxgenerator.borders.SchengenBorderPolicy): PreparedGraph {
+        borderPolicy: pl.example.gpxgenerator.borders.SchengenBorderPolicy,
+        confirmResourceWarning: (RouteResourceAssessment) -> Boolean): PreparedGraph {
         RouteMemoryBudget.check("odczyt danych")
-        val offlineData = offlinePacks?.let { RoadPackReader.read(it, bounds, borderPolicy, onProgress) }
+        val offlineData = offlinePacks?.let { RoadPackReader.read(it, bounds, borderPolicy, onProgress, preferences) }
         val roads = offlineData?.roads ?: OverpassClient.fetchRoadsInBoundingBox(context, bounds, onProgress)
         val dataFinished = System.nanoTime()
         memory.sample()
         if (roads.ways.isEmpty()) {
             throw IOException("Pusta siatka dróg (węzły: ${roads.nodes.size}, drogi: 0).")
         }
+        val resources = RouteResourcePolicy.assess(roads.nodes.size, roads.ways.size, Runtime.getRuntime().maxMemory())
+        val confirmationStarted = System.nanoTime()
+        RouteResourcePolicy.checkBeforeGraph(resources, confirmResourceWarning)
+        val confirmationTimeNs = System.nanoTime() - confirmationStarted
+        val roadbookEnabled = generateRoadbook && resources.level == RouteResourceLevel.NORMAL
         onProgress("🏗️ Budowanie grafu dróg (${roads.nodes.size} węzłów, ${roads.ways.size} odcinków)...")
+        memory.beginStage("Budowanie grafu")
         val graphStarted = System.nanoTime()
         RouteMemoryBudget.check("budowanie grafu")
         val segmentFilter = borderPolicy.graphSegmentFilter(roads.nodes)
-        val graph = OsmRoadGraph.buildOwned(roads, preferences, includeRoadbookMetadata = generateRoadbook,
+        val graph = OsmRoadGraph.buildOwned(roads, preferences, includeRoadbookMetadata = roadbookEnabled,
             segmentAllowed = segmentFilter)
         val graphFinished = System.nanoTime()
         memory.sample()
         return PreparedGraph(graph, roads.fromCache, roads.payloadSizeBytes, roads.diagnostics,
-            offlineData?.stats, dataFinished, (graphFinished - graphStarted) / 1_000_000, segmentFilter == null)
+            offlineData?.stats, dataFinished, (graphFinished - graphStarted) / 1_000_000, segmentFilter == null,
+            roadbookEnabled, resources.takeIf { it.level == RouteResourceLevel.WARNING }, confirmationTimeNs)
     }
 }

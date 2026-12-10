@@ -12,9 +12,10 @@ data class WebToolInfo(
 
 object WebNavHelper {
 
+    val MAPY_WEB = WebToolInfo("mapy_cz_web", "Mapy.com", "https://mapy.com/pl/gpx")
+
     val WEB_TOOLS = listOf(
         WebToolInfo("gpx_studio", "gpx.studio", "${WebGpxTarget.STUDIO.origin}/app"),
-        WebToolInfo("mapy_cz_web", "Mapy.com", "https://mapy.com/pl/gpx"),
         WebToolInfo("kurviger_web", "Kurviger Web", "https://kurviger.de"),
         WebToolInfo("tomtom_mydrive", "TomTom MyDrive", "https://mydrive.tomtom.com"),
         WebToolInfo("calimoto_web", "Calimoto Web", "https://calimoto.com"),

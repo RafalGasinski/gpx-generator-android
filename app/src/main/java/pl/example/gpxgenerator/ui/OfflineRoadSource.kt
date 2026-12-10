@@ -51,31 +51,25 @@ fun OfflineRoadSource(model: GeneratorViewModel, store: RoadPackStore, onSourceC
                     Text("Mapy na telefonie · %.1f MB".format(installed.sumOf { it.sizeBytes } / 1_000_000.0),
                         style = MaterialTheme.typography.titleSmall)
                     TextButton(onClick = { showFiles = !showFiles }) {
-                        Text(if (showFiles) "Ukryj pliki map" else "Pokaż pliki map (${installed.size})")
+                        Text(if (showFiles) "Ukryj pobrane mapy" else "Pokaż pobrane mapy (${installed.size})")
                     }
                 }
-                if (showFiles) installed.forEach { map ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${map.name} (%.1f MB)".format(map.sizeBytes / 1_000_000.0),
-                            modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton(enabled = !busy, onClick = {
-                            scope.launch {
-                                model.isImportingMap.value = true
-                                model.importProgress.value = "Usuwanie paczki..."
-                                try {
-                                    withContext(Dispatchers.IO) { store.remove(map) }
-                                    model.installedCatalogPacks.value = model.installedCatalogPacks.value.filterNot { id -> map.file.name == "download-$id.gpxroads" }.toSet()
-                                    onSourceChanged()
-                                } catch (e: Exception) {
-                                    if (e is CancellationException) throw e
-                                    model.isError.value = true
-                                    model.statusMessage.value = "Nie udało się usunąć kopii: ${e.message}"
-                                } finally {
-                                    model.offlinePacks.value = withContext(NonCancellable + Dispatchers.IO) { store.packs() }
-                                    model.isImportingMap.value = false
-                                }
-                            }
-                        }) { Text("Usuń paczkę") }
+                if (showFiles && installed.isNotEmpty()) InstalledPackList(installed, model.roadCatalog.value, busy) { map ->
+                    scope.launch {
+                        model.isImportingMap.value = true
+                        model.importProgress.value = "Usuwanie paczki..."
+                        try {
+                            withContext(Dispatchers.IO) { store.remove(map) }
+                            model.installedCatalogPacks.value = model.installedCatalogPacks.value.filterNot { id -> map.file.name == "download-$id.gpxroads" }.toSet()
+                            onSourceChanged()
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            model.isError.value = true
+                            model.statusMessage.value = "Nie udało się usunąć kopii: ${e.message}"
+                        } finally {
+                            model.offlinePacks.value = withContext(NonCancellable + Dispatchers.IO) { store.packs() }
+                            model.isImportingMap.value = false
+                        }
                     }
                 }
                 RegionDownloads(model, store, onSourceChanged = onSourceChanged, onInstalled = { selectOffline(true) })

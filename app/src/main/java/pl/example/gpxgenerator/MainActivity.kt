@@ -117,7 +117,14 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
         osmandStatus.value = OsmAndHelper.checkOsmAndStatus(context)
     }
     ObserveInstalledRegions(model)
+    pl.example.gpxgenerator.ui.RouteResourceDialogs(model)
     val selected by model.selectedTab
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(selected) {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+    }
     val pages = rememberSaveableStateHolder()
     LaunchedEffect(model.isLoading.value) {
         if (model.isLoading.value) pages.removeState(GeneratorTab.RESULT.name)
@@ -393,7 +400,7 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                 onViaPointSet = { id, point -> model.setViaPoint(id, point) },
                 onMarkerSelected = { mode, id ->
                     if (mode == MapSelectionMode.SET_VIA && id != null) model.selectVia(id)
-                    else mapSelectionMode = mode
+                    else model.selectRoutePoint(mode)
                 },
                 onPointSelected = { clickedPt ->
                     model.invalidateRoute()
@@ -619,6 +626,7 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                     scope.launch {
                         model.startSearch.clear()
                         model.endSearch.clear()
+                        model.clearViaSearches()
                         val includeRoadbook = model.generateRoadbook.value
                         isLoading = true
                         isError = false
@@ -664,11 +672,21 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                                 "via: $vias; meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}; Schengen: ${prefs.allowSchengenCrossings}" +
                                 (loopPlan?.let { "; pętla: ${it.targetKm} km; kierunek: ${it.bearing}°" } ?: "")
 
-                            val candidate = withContext(Dispatchers.IO) {
+                            val staged = model.stagedRouting.value && vias.isNotEmpty() && loopPlan == null
+                            requestDetails += "; etapami: $staged"
+                            val candidate = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
                                 RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
-                                    offlinePacks = if (model.useOfflineRoads.value) pl.example.gpxgenerator.offline.packs.RoadPackReader.selectFilesForBounds(
+                                    offlinePacks = if (model.useOfflineRoads.value && staged) model.offlinePacks.value.map { it.file }
+                                    else if (model.useOfflineRoads.value) pl.example.gpxgenerator.offline.packs.RoadPackReader.selectFilesForBounds(
                                         model.offlinePacks.value, loopPlan?.bounds ?: pl.example.gpxgenerator.network.RoadBounds.around(listOf(finalStart) + vias + finalEnd)) else null,
-                                    viaPoints = vias, loopPlan = loopPlan, generateRoadbook = includeRoadbook
+                                    viaPoints = vias, loopPlan = loopPlan, generateRoadbook = includeRoadbook, staged = staged,
+                                    confirmResourceWarning = { assessment ->
+                                        when (kotlinx.coroutines.runBlocking { model.confirmResourceUsage(assessment, model.generateRoadbook.value) }) {
+                                            RouteResourceChoice.GENERATE_GPX -> true
+                                            RouteResourceChoice.STAGES -> false
+                                            RouteResourceChoice.CANCEL -> throw kotlinx.coroutines.CancellationException("Anulowano wyznaczanie trasy.")
+                                        }
+                                    }
                                 ) { progressMsg ->
                                     scope.launch(Dispatchers.Main) {
                                         liveProgressText = progressMsg
@@ -687,6 +705,7 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                                 }
                             }
                             currentCandidate = candidate
+                            if (candidate.roadbookSuppressed) model.generateRoadbook.value = false
                             if (model.selectedTab.value == GeneratorTab.ROUTE) model.selectedTab.value = GeneratorTab.RESULT
                             isError = false
                             statusMessage = null
@@ -701,7 +720,17 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                                     "\nNie znaleziono wariantu bliskiego zadanej długości. Spróbuj innego kierunku lub dystansu."
                             }
                         }.onFailure { err ->
-                            if (err is kotlinx.coroutines.CancellationException) throw err
+                            if (err is kotlinx.coroutines.CancellationException) {
+                                isLoading = false
+                                throw err
+                            }
+                            if (err is pl.example.gpxgenerator.memory.RouteResourcesException) {
+                                if (err.assessment.level == pl.example.gpxgenerator.memory.RouteResourceLevel.WARNING) {
+                                    model.useStagedRouting()
+                                    return@onFailure
+                                }
+                                model.resourceLimit.value = err
+                            }
                             if (err is pl.example.gpxgenerator.offline.packs.MissingRoadPackCoverage) {
                                 model.showRoutePackSuggestion.value = true
                                 model.selectedTab.value = GeneratorTab.MAPS

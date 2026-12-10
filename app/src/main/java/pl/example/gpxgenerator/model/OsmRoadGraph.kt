@@ -77,8 +77,11 @@ class OsmRoadGraph(
             buildGraph(responseData, preferences, consumeNodes = true, includeRoadbookMetadata = includeRoadbookMetadata, segmentAllowed)
 
         private fun eligibleCost(way: pl.example.gpxgenerator.network.OsmWay, preferences: RoutePreferences): Double? =
-            if (way.motorcycleAccess == MotorcycleAccess.ALLOWED)
-                calculateCostMultiplier(way.highwayType, way.surface, preferences) else null
+            roadCost(way.highwayType, way.surface, way.motorcycleAccess, preferences)
+
+        internal fun roadCost(highway: String, surface: String?, access: MotorcycleAccess,
+                              preferences: RoutePreferences): Double? =
+            if (access == MotorcycleAccess.ALLOWED) calculateCostMultiplier(highway, surface, preferences) else null
 
         private data class Degrees(val counts: IntArray, val order: IntArray, val admitted: java.util.BitSet?)
 

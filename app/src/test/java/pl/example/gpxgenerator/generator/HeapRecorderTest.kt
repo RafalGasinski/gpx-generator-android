@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HeapRecorderTest {
+    @Test fun stagePeaksKeepTheirOwnMaximumAcrossGarbageCollection() {
+        var used = 10L
+        val recorder = HeapRecorder({ used }, 1000, 100)
+        recorder.beginStage("Odczyt")
+        used = 200
+        recorder.sample()
+        used = 50
+        recorder.beginStage("Graf")
+        used = 150
+        val result = recorder.finish()
+        assertEquals(200L, result.stageMaxBytes["Odczyt"])
+        assertEquals(150L, result.stageMaxBytes["Graf"])
+        assertEquals(200L, result.sampledMaxBytes)
+    }
+
     @Test fun `sampled high water mark survives GC and negative final difference`() {
         var heap = 80L * 1024 * 1024
         val recorder = HeapRecorder({ heap }, 256L * 1024 * 1024, 100)

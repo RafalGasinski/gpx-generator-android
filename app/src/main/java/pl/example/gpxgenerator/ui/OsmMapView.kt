@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.doOnLayout
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.events.MapListener
@@ -22,6 +23,7 @@ import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint as OsmGeoPoint
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
@@ -54,6 +56,22 @@ fun OsmMapView(
     val cameraLat = rememberSaveable { mutableDoubleStateOf(startPoint?.latitude ?: 49.9961) }
     val cameraLon = rememberSaveable { mutableDoubleStateOf(startPoint?.longitude ?: 20.0358) }
     val cameraZoom = rememberSaveable { mutableDoubleStateOf(7.5) }
+    val framedRoute = remember { arrayOfNulls<RouteCandidate>(1) }
+    val routeBounds = remember(routeCandidate) {
+        routeCandidate?.takeIf { it.roadPoints.isNotEmpty() }?.let { candidate ->
+            var south = candidate.start.latitude
+            var north = south
+            var west = candidate.start.longitude
+            var east = west
+            for (point in candidate.roadPoints) {
+                south = minOf(south, point.latitude)
+                north = maxOf(north, point.latitude)
+                west = minOf(west, point.longitude)
+                east = maxOf(east, point.longitude)
+            }
+            BoundingBox(north + 0.001, east + 0.001, south - 0.001, west - 0.001)
+        }
+    }
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -140,6 +158,16 @@ fun OsmMapView(
                 map.controller.setCenter(OsmGeoPoint(it.latitude, it.longitude))
                 onFocusHandled()
             }
+            if (routeCandidate != null && routeBounds != null && framedRoute[0] !== routeCandidate) {
+                framedRoute[0] = routeCandidate
+                val padding = (48 * map.resources.displayMetrics.density).toInt()
+                map.doOnLayout {
+                    if (framedRoute[0] === routeCandidate) {
+                        map.zoomToBoundingBox(routeBounds, false, padding)
+                    }
+                }
+            }
+            if (routeCandidate == null) framedRoute[0] = null
             map.invalidate()
         }
     )

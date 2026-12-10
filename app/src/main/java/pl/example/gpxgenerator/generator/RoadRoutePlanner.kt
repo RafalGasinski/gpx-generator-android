@@ -7,12 +7,17 @@ import pl.example.gpxgenerator.model.OsmRoadGraph
 import java.io.IOException
 import kotlin.math.cos
 
+/** A stable projection onto one directed road segment, independent of graph ownership. */
+data class RoadAnchor(val fromNodeId: Long, val toNodeId: Long, val fraction: Double,
+    val point: GeoPoint, val highwayType: String, val fromPoint: GeoPoint, val toPoint: GeoPoint)
+
 data class RoadRouteResult(
     val path: AStarResult,
     val startSnapDistanceKm: Double,
     val endSnapDistanceKm: Double,
     val snapTimeMs: Long = 0,
-    val aStarTimeMs: Long = 0
+    val aStarTimeMs: Long = 0,
+    val endAnchor: RoadAnchor? = null
 )
 
 /** Routing from coordinates on an already loaded graph; no Android or network calls. */
@@ -21,9 +26,10 @@ object RoadRoutePlanner {
 
     fun findPath(graph: OsmRoadGraph, start: GeoPoint, end: GeoPoint,
                  maxSnapKm: Double = MAX_SNAP_DISTANCE_KM, allowedNode: ((Long) -> Boolean)? = null,
-                 captureTraversals: Boolean = false): RoadRouteResult {
+                 captureTraversals: Boolean = false, startAnchor: RoadAnchor? = null): RoadRouteResult {
         val snapStarted = System.nanoTime()
-        val startSnap = snap(graph, start, "Start", maxSnapKm, allowedNode)
+        val startSnap = startAnchor?.let { anchoredStart(graph, it, start, allowedNode) }
+            ?: snap(graph, start, "Start", maxSnapKm, allowedNode)
         val endSnap = snap(graph, end, "Meta", maxSnapKm, allowedNode)
         val sources = if (captureTraversals) java.util.IdentityHashMap<OsmGraphEdge, OsmGraphEdge>() else null
         val extraNodes = mutableMapOf<Long, GeoPoint>()
@@ -81,8 +87,26 @@ object RoadRoutePlanner {
         }
         return RoadRouteResult(
             path.copy(pathPoints = points), startSnap.distanceKm, endSnap.distanceKm,
-            (searchStarted - snapStarted) / 1_000_000, (searchFinished - searchStarted) / 1_000_000
+            (searchStarted - snapStarted) / 1_000_000, (searchFinished - searchStarted) / 1_000_000,
+            RoadAnchor(endSnap.edge.fromNodeId, endSnap.edge.toNodeId, endSnap.fraction,
+                endSnap.point, endSnap.edge.highwayType,
+                requireNotNull(graph.nodes[endSnap.edge.fromNodeId]), requireNotNull(graph.nodes[endSnap.edge.toNodeId]))
         )
+    }
+
+    private fun anchoredStart(graph: OsmRoadGraph, anchor: RoadAnchor, start: GeoPoint, allowedNode: ((Long) -> Boolean)?): RoadSnap {
+        require(start == anchor.point) { "Start etapu różni się od końca poprzedniego etapu." }
+        val edge = graph.adjacency[anchor.fromNodeId]?.firstOrNull {
+            it.toNodeId == anchor.toNodeId && it.highwayType == anchor.highwayType
+        } ?: throw IOException("Brak wspólnej drogi na styku etapów. Przesuń punkt via.")
+        if (graph.nodes[edge.fromNodeId] != anchor.fromPoint || graph.nodes[edge.toNodeId] != anchor.toPoint) {
+            throw IOException("Niezgodna geometria drogi na styku etapów. Sprawdź wersje paczek.")
+        }
+        if (allowedNode != null && (!allowedNode(edge.fromNodeId) || !allowedNode(edge.toNodeId))) {
+            throw IOException("Punkt via nie należy do połączonej sieci kolejnego etapu.")
+        }
+        val reverse = graph.adjacency[edge.toNodeId]?.firstOrNull { it.toNodeId == edge.fromNodeId }
+        return RoadSnap(edge, reverse, anchor.fraction, anchor.point, 0.0)
     }
 
     private data class RoadSnap(

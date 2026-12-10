@@ -1192,9 +1192,17 @@ dostępu do strony edytora, anulowanie i wygaśnięcie adresu.
 
 Na Androidzie po wyznaczeniu trasy wybierz „Otwórz ślad w gpx.studio”. Jeżeli
 przeglądarka zapyta o dostęp lokalny, zezwól i sprawdź ślad oraz punkty via.
-Przy imporcie ręcznym zapisz GPX w Pobranych. W Mapy.com zaloguj się i wybierz
-Narzędzia → Importuj GPX. Import WWW z linku przez `/fnc/v1/gpx?url=…`
-wymaga adresu pliku osiągalnego z serwera Mapy.com.
+Na zalogowanym koncie przetestuj „Otwórz ślad w Mapy.com (test)”. Po powrocie
+do aplikacji sprawdź komunikat o wysłaniu GPX. Po dwóch minutach bez wysłania
+aplikacja podaje ostatnie żądanie pliku lub informuje, że żadne nie dotarło.
+Na komputerze uruchom `python3 tools/test_mapy_local.py` i otwórz wypisany link
+w przeglądarce na tym samym komputerze. Terminal pokazuje metodę HTTP i nagłówek
+Origin. Pojawienie się śladu „Test lokalny Mapy.com” na mapie potwierdza import.
+
+Wybierz „Zapisz GPX i otwórz Mapy.com” i zapisz plik w Pobranych. Sprawdź,
+czy otworzyła się przeglądarka, również gdy na telefonie jest aplikacja Mapy.com.
+Na zalogowanym koncie wybierz Narzędzia → Importuj GPX, wskaż zapisany plik
+i porównaj ślad z wygenerowaną trasą. Anulowanie zapisu powinno pozostawić ekran wyniku.
 
 ### Wcześniejsza wersja z ręcznym importem
 
@@ -1420,3 +1428,33 @@ read~1074ms wobec poprzednich1168ms — mała różnica, nie gwarancja efektuART
 Defaultliczniki:588942nodechecks/57652skippedrefs/852reusedways. Na telefonie
 porównać z18s/147MB, decode6s, merge2.3s; nie wywodzić RAM z rozszerzonego
 JVMcheck237MiB obejmującegoXML/roadbook i nieposprzątane obiekty.
+
+## Wyznaczanie etapami przez via
+
+1. Na trasie otwartej dodaj co najmniej jeden punkt via i wybierz Etapami.
+2. Wygeneruj trasę. Sprawdź wspólny punkt śladu na każdym via, numerację pinezek i cały ślad na mapie.
+3. W szczegółach wyniku sprawdź czas, liczbę węzłów i dróg oraz maksimum RAM i faz każdego etapu. Liczniki zbiorcze sumują odczyty etapów.
+4. Zapisz GPX i sprawdź jeden ślad bez prostych łączników. Z roadbookiem sprawdź rosnący kilometraż, numerację Via i jedną instrukcję startu i mety.
+5. Powtórz z pięcioma via i z obrotem ekranu podczas obliczeń. Brak paczki lub połączenia w późniejszym etapie powinien wskazać etap i pozostawić aplikację bez wyniku częściowego.
+6. Porównaj Całość i Etapami na tym samym telefonie, paczkach i ustawieniach. Na starszym urządzeniu sprawdź Kraków–Radom z via w Kielcach. Pojedynczy etap nadal może przekroczyć pamięć urządzenia.
+
+Testy automatyczne działają offline. Test produkcyjny sprawdza etapy Kraków–Żywiec i Kraków–Kielce–Radom na lokalnych paczkach. Test JVM nie zastępuje pomiarów Androida.
+
+## Przydział sterty largeHeap
+
+Po aktualizacji APK i ponownym uruchomieniu aplikacji wygeneruj trasę w trybie Całość. W diagnostyce odczytaj standardowy i rozszerzony przydział Androida oraz rzeczywisty limit sterty z pomiaru. Powtórz Kraków–Kielce i Kraków–Radom przy tych samych punktach, paczkach i ustawieniach. Zanotuj maksimum sterty, limit i czas. Testy JVM nie potwierdzają przydziału Androida na telefonie.
+
+## Klawiatura i przełączanie zakładek
+
+Na ekranie Trasa dotknij pola Start, Meta lub Via, aby otworzyć klawiaturę. Przejdź do Mapy, Wynik i Opcje. Klawiatura powinna zniknąć, a obszar treści wrócić do pełnej wysokości. Powtórz kilka razy oraz po zmianie motywu i obrocie ekranu. Sprawdź również automatyczne przejście do Wyniku po wygenerowaniu trasy.
+
+Zgłoszony na Nokii czarny prostokąt pojawiał się na wszystkich zakładkach i miał rozmiar zbliżony do klawiatury. Sekwencja odtworzenia nie została ustalona. Poprawka jawnie ustawia adjustResize, usuwa fokus i chowa IME po zmianie zakładki oraz stosuje ustawienia pasków systemowych przy zmianie motywu.
+
+## Ostrzeżenie zasobów i obowiązkowe etapy
+
+- Dla sterty 512 MiB sprawdź ostrzeżenie od 1 500 000 węzłów lub 160 000 dróg. Dopuszczone po potwierdzeniu są wartości do 1 924 347 węzłów i 212 770 dróg włącznie. Powyżej dowolnej granicy obowiązują etapy. W diagnostyce wyniku podane są progi obliczone dla rzeczywistej sterty urządzenia.
+- Z zaznaczonym roadbookiem wybierz Wyznacz GPX mimo ryzyka. Wynik powinien zawierać ślad i ostrzeżenie, a roadbook być wyłączony. Czas wyniku pomija oczekiwanie na decyzję.
+- Wybierz Podziel na etapy. Aplikacja powinna wrócić do planowania z włączonym trybem Etapami. Bez via powstaje pusty pierwszy punkt; ustaw go przed generowaniem.
+- Przy twardym odcięciu sprawdź brak przycisku kontynuacji generowania w całości. Zmniejsz etap, jeśli komunikat wskazuje jego numer. Sprawdź również za dużą pętlę.
+- Anuluj ostrzeżenie przyciskiem Wstecz i powtórz generowanie. Obróć telefon z otwartym dialogiem. Interfejs powinien wrócić do możliwości planowania lub zachować oczekiwanie na decyzję odpowiednio do działania.
+- Powtórz online i offline. Odczyt danych odbywa się przed kontrolą grafu; również przy dopuszczeniu trasy nadal możliwy jest OOM.

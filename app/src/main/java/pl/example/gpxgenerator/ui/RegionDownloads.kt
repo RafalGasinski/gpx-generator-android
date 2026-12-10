@@ -47,7 +47,9 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
             model.catalogError.value = null
             try {
                 val job = currentCoroutineContext()
-                val catalog = withContext(Dispatchers.IO) { client.catalog { job.ensureActive() } }
+                val catalog = withContext(Dispatchers.IO) {
+                    client.catalog { job.ensureActive() }.also { saveCatalogRegions(app, it) }
+                }
                 model.installedCatalogPacks.value = emptySet()
                 model.roadCatalog.value = catalog
             } catch (e: Exception) {

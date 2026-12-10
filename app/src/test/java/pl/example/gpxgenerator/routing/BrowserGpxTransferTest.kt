@@ -1,5 +1,7 @@
 package pl.example.gpxgenerator.routing
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -28,10 +30,11 @@ class BrowserGpxTransferTest {
         }
     }
 
-    private fun request(uri: URI, method: String, origin: String): ByteArray = Socket(uri.host, uri.port).use {
+    private fun request(uri: URI, method: String, origin: String?): ByteArray = Socket(uri.host, uri.port).use {
         it.soTimeout = 3000
+        val originHeader = origin?.let { value -> "Origin: $value\r\n" }.orEmpty()
         it.getOutputStream().write(("$method ${uri.path} HTTP/1.1\r\nHost: ${uri.authority}\r\n" +
-            "Origin: $origin\r\n\r\n").toByteArray())
+            "$originHeader\r\n").toByteArray())
         it.getInputStream().readBytes()
     }
 
@@ -41,42 +44,64 @@ class BrowserGpxTransferTest {
         val uri = ready.await()
         assertTrue(request(uri, "GET", "https://example.org").decodeToString().startsWith("HTTP/1.1 404"))
         assertTrue(request(uri.resolve("/unknown.gpx"), "GET", "https://gpx.studio").decodeToString().startsWith("HTTP/1.1 404"))
+        assertTrue(request(uri, "GET", null).decodeToString().startsWith("HTTP/1.1 404"))
         val preflight = request(uri, "OPTIONS", "https://gpx.studio").decodeToString()
         assertTrue(preflight.startsWith("HTTP/1.1 204"))
         assertTrue(preflight.contains("Access-Control-Allow-Origin: https://gpx.studio\r\n"))
+        val head = request(uri, "HEAD", "https://gpx.studio").decodeToString()
+        assertTrue(head.contains("Content-Length: ${gpx.size}\r\n"))
+        assertEquals("", head.substringAfter("\r\n\r\n"))
         val response = request(uri, "GET", "https://gpx.studio").decodeToString()
         assertTrue(response.startsWith("HTTP/1.1 200"))
         assertEquals(gpx.decodeToString(), response.substringAfter("\r\n\r\n"))
-        assertTrue(done.await())
+        assertTrue(done.await().delivered)
         assertThrows(ConnectException::class.java) { Socket(uri.host, uri.port).close() }
         Unit
     }
 
-    @Test fun mapyImportLinksDirectlyToTheTrackAndOnlyMapyCanReadIt() = runBlocking {
-        val ready = CompletableDeferred<String>()
-        val done = async {
-            BrowserGpxTransfer.deliver(WebGpxTarget.MAPY, gpx) { ready.complete(it) }
+    private fun mapyFile(editor: String): URI {
+        assertEquals("https://mapy.com/fnc/v1/gpx", editor.substringBefore('?'))
+        assertTrue(URI(editor).rawQuery.startsWith("url=http%3A%2F%2F"))
+        return URI(URI(editor).query.removePrefix("url=")).also {
+            assertEquals("127.0.0.1", it.host)
         }
-        val link = URI(ready.await())
-        assertEquals("https://mapy.com/fnc/v1/gpx", link.toString().substringBefore('?'))
-        assertTrue(link.rawQuery.startsWith("url=http%3A%2F%2F"))
-        val file = URI(link.query.removePrefix("url="))
-        assertEquals("127.0.0.1", file.host)
-        assertTrue(file.path.endsWith(".gpx"))
-        assertTrue(request(file, "GET", "https://gpx.studio").decodeToString().startsWith("HTTP/1.1 404"))
-        val preflight = request(file, "OPTIONS", "https://mapy.com").decodeToString()
-        assertTrue(preflight.startsWith("HTTP/1.1 204"))
-        assertTrue(preflight.contains("Access-Control-Allow-Origin: https://mapy.com\r\n"))
-        val head = request(file, "HEAD", "https://mapy.com").decodeToString()
-        assertTrue(head.contains("Content-Length: ${gpx.size}\r\n"))
-        assertEquals("", head.substringAfter("\r\n\r\n"))
-        val response = request(file, "GET", "https://mapy.com").decodeToString()
-        assertEquals(gpx.decodeToString(), response.substringAfter("\r\n\r\n"))
-        assertTrue(done.await())
+    }
+
+    @Test fun mapyCanReadTheTrackWithOrWithoutOrigin() = runBlocking {
+        for (origin in listOf(null, "https://mapy.com")) {
+            val ready = CompletableDeferred<URI>()
+            val done = async {
+                BrowserGpxTransfer.deliver(WebGpxTarget.MAPY, gpx) { ready.complete(mapyFile(it)) }
+            }
+            val uri = ready.await()
+            for (invalid in listOf("https://example.org", "null", "https://mapy.com\r\nOrigin: https://mapy.com")) {
+                assertTrue(request(uri, "GET", invalid).decodeToString().startsWith("HTTP/1.1 404"))
+            }
+            assertTrue(request(uri.resolve("/wrong.gpx"), "GET", null).decodeToString().startsWith("HTTP/1.1 404"))
+            assertTrue(request(uri, "OPTIONS", null).decodeToString().startsWith("HTTP/1.1 404"))
+            assertTrue(request(uri, "OPTIONS", "https://mapy.com").decodeToString()
+                .contains("Access-Control-Allow-Origin: https://mapy.com\r\n"))
+            val head = request(uri, "HEAD", origin).decodeToString()
+            assertTrue(head.startsWith("HTTP/1.1 200"))
+            assertEquals("", head.substringAfter("\r\n\r\n"))
+            val response = request(uri, "GET", origin).decodeToString()
+            assertEquals(gpx.decodeToString(), response.substringAfter("\r\n\r\n"))
+            val label = if (origin == null) "GET bez Origin" else "GET z Origin Mapy.com"
+            assertEquals(BrowserTransferResult(true, label), done.await())
+        }
+    }
+
+    @Test fun mapyReportsProbeEvenIfTheBrowserNeverFetchesTheTrack() = runBlocking {
+        val result = BrowserGpxTransfer.deliver(WebGpxTarget.MAPY, gpx, 500) { url ->
+            val uri = mapyFile(url)
+            launch(Dispatchers.IO) { request(uri, "HEAD", null) }
+            Unit
+        }
+        assertEquals(BrowserTransferResult(false, "HEAD bez Origin"), result)
     }
 
     @Test fun unopenedLinkExpires() = runBlocking {
-        assertFalse(BrowserGpxTransfer.deliver(WebGpxTarget.STUDIO, gpx, 100) {})
+        assertEquals(BrowserTransferResult(false, null), BrowserGpxTransfer.deliver(WebGpxTarget.STUDIO, gpx, 100) {})
     }
 
     @Test fun cancellingWhileBrowserIsWaitingClosesTheListener() = runBlocking {

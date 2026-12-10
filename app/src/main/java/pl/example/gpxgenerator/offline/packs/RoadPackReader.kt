@@ -4,6 +4,8 @@ import pl.example.gpxgenerator.borders.SchengenBorderPolicy
 import pl.example.gpxgenerator.memory.RouteMemoryBudget
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonDeserializer
+import pl.example.gpxgenerator.model.OsmRoadGraph
+import pl.example.gpxgenerator.model.RoutePreferences
 import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.model.PrimitiveNodeIds
 import pl.example.gpxgenerator.model.nodeIdAt
@@ -54,8 +56,6 @@ object RoadPackReader {
     private val highways = listOf("secondary", "secondary_link", "tertiary", "tertiary_link",
         "unclassified", "residential", "track", "living_street")
     private const val MAX_TILE_BYTES = 64L * 1024 * 1024
-    private const val MAX_NODES = 750_000
-    private const val MAX_WAYS = 100_000
 
     fun inspect(file: File, verifyContent: Boolean = false, checkpoint: () -> Unit = {}): RoadPackManifest = checked {
         ZipFile(file).use { zip ->
@@ -80,7 +80,8 @@ object RoadPackReader {
     fun read(files: List<File>, bounds: RoadBounds, onProgress: (String) -> Unit = {}): RoadPackData =
         read(files, bounds, null, onProgress)
 
-    fun read(files: List<File>, bounds: RoadBounds, borderPolicy: SchengenBorderPolicy?, onProgress: (String) -> Unit = {}): RoadPackData = checked {
+    fun read(files: List<File>, bounds: RoadBounds, borderPolicy: SchengenBorderPolicy?, onProgress: (String) -> Unit = {},
+             preferences: RoutePreferences? = null): RoadPackData = checked {
         RouteMemoryBudget.check("odczyt paczki")
         validBounds(bounds)
         if (files.isEmpty()) throw MissingRoadPackCoverage("Dodaj paczkę dróg .gpxroads obejmującą trasę.")
@@ -113,7 +114,7 @@ object RoadPackReader {
                     if (identity in verifiedTiles) { skipped++; continue }
                     RouteMemoryBudget.check("fragment paczki", tile.nodes * 128L + tile.ways * 128L + tile.bytes)
                     val tileStarted = System.nanoTime()
-                    val data = tileStream(zip, tile) { readTile(it, tile, meta.version, bounds, surfaceTags) }
+                    val data = tileStream(zip, tile) { readTile(it, tile, meta.version, bounds, surfaceTags, preferences) }
                     tileReadNs += System.nanoTime() - tileStarted
                     verifiedTiles.add(identity)
                     val mergeStarted = System.nanoTime()
@@ -122,7 +123,6 @@ object RoadPackReader {
                         val old = ways[way.id]
                         requireData(old == null || way.matches(old, data.nodes),
                             "Nakładające się paczki zawierają różne wersje drogi ${way.id}. Usuń starszą paczkę.")
-                        requireData(old != null || ways.size < MAX_WAYS, "Zbyt dużo dróg w obszarze. Wybierz krótszą trasę.")
                         for (slot in way.slots) {
                             if (!data.nodes.firstMerge(slot)) { skippedRefs++; continue }
                             nodeChecks++
@@ -131,7 +131,6 @@ object RoadPackReader {
                             requireData(previous == null || data.nodes.matches(slot, previous),
                                 "Nakładające się paczki zawierają różne wersje węzła $id. Usuń starszą paczkę.")
                             if (previous == null) {
-                                requireData(nodes.size < MAX_NODES, "Zbyt dużo węzłów w obszarze. Wybierz krótszą trasę.")
                                 nodes[id] = data.nodes.point(slot)
                             }
                         }
@@ -210,7 +209,7 @@ object RoadPackReader {
     }
 
     private fun readTile(stream: DataInputStream, tile: RoadPackTile, version: Int, bounds: RoadBounds,
-                         surfaceTags: SurfaceTags): DecodedTile {
+                         surfaceTags: SurfaceTags, preferences: RoutePreferences?): DecodedTile {
         val input = TileBinaryReader(stream)
         val magic = ByteArray(8).also { input.readFully(it) }
         requireData(magic.contentEquals((if (version >= 2) "GPXRD002" else "GPXRD001").toByteArray(Charsets.US_ASCII)), "Nieprawidłowy nagłówek fragmentu OSM")
@@ -243,19 +242,20 @@ object RoadPackReader {
             val count = input.readInt()
             requireData(id > 0 && ids.add(id) && count in 2..100_000, "Nieprawidłowa geometria drogi OSM")
             RouteMemoryBudget.check("geometria drogi w paczce", count * 8L + 64)
-            val slots = IntArray(count)
+            val eligible = preferences == null || OsmRoadGraph.roadCost(highway, surface, access, preferences) != null
+            val slots = if (eligible) IntArray(count) else null
             var minLat = Int.MAX_VALUE; var maxLat = Int.MIN_VALUE
             var minLon = Int.MAX_VALUE; var maxLon = Int.MIN_VALUE
             repeat(count) { index ->
                 val node = input.readLong()
                 val slot = nodes.slotOf(node)
                 requireData(slot >= 0, "Droga OSM odwołuje się do brakującego węzła")
-                slots[index] = slot
+                if (slots != null) slots[index] = slot
                 minLat = minOf(minLat, nodes.latitudeE7(slot)); maxLat = maxOf(maxLat, nodes.latitudeE7(slot))
                 minLon = minOf(minLon, nodes.longitudeE7(slot)); maxLon = maxOf(maxLon, nodes.longitudeE7(slot))
             }
             // Same whole-way bbox test as before, folded into reference validation.
-            if (minLat / 1e7 <= bounds.maxLat && maxLat / 1e7 >= bounds.minLat &&
+            if (slots != null && minLat / 1e7 <= bounds.maxLat && maxLat / 1e7 >= bounds.minLat &&
                 minLon / 1e7 <= bounds.maxLon && maxLon / 1e7 >= bounds.minLon) {
                 ways.add(DecodedWay(id, slots, highway, surface, direction, access, roundabout))
             }

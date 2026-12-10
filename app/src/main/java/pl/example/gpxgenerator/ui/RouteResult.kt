@@ -25,6 +25,12 @@ fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, appsList: 
     var isError by model.isError
     var statusMessage by model.statusMessage
 
+    candidate.resourceWarning?.let {
+        Text("Trasa o wysokim zużyciu pamięci. Przy kolejnych próbach zalecane jest wyznaczanie etapami.",
+            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+    }
+    if (candidate.roadbookSuppressed) Text("Roadbook wyłączono ze względu na rozmiar grafu.",
+        style = MaterialTheme.typography.bodySmall)
     Text("%.1f km".format(candidate.estimatedDistanceKm), style = MaterialTheme.typography.headlineMedium)
     candidate.roadbook?.let { RoadbookPreview(it) }
     Card(Modifier.fillMaxWidth()) {
@@ -121,6 +127,10 @@ fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, appsList: 
 
 @Composable
 private fun RouteDiagnostics(candidate: RouteCandidate) {
+    val context = LocalContext.current
+    val memoryManager = remember(context) {
+        context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+    }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
             text = "• Geometria drogi GPX: ${candidate.trackPointCount} punktów śladu (<trkpt>)",
@@ -169,6 +179,23 @@ private fun RouteDiagnostics(candidate: RouteCandidate) {
                     text = "🌐 Odczytana treść HTTP (wszystkie próby): $payloadText",
                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold)
                 )
+                if (candidate.stages.isNotEmpty()) {
+                    Text("Wyznaczono etapami · ${candidate.stages.size} etapów",
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("Liczniki paczek, węzłów i dróg poniżej są sumą odczytów etapów.",
+                        style = MaterialTheme.typography.bodySmall)
+                    for (stage in candidate.stages) {
+                        val peak = stage.heapUsage?.sampledMaxBytes?.let { "%.1f MiB".format(it / 1048576.0) } ?: "brak pomiaru"
+                        Text("Etap ${stage.number} · %.2f s · maksimum $peak".format(stage.executionTimeMs / 1000.0),
+                            style = MaterialTheme.typography.bodySmall)
+                        stage.offlineDiagnostics?.let { Text("${it.nodes} węzłów · ${it.ways} dróg",
+                            style = MaterialTheme.typography.bodySmall) }
+                        stage.heapUsage?.stageMaxBytes?.forEach { (name, peakBytes) ->
+                            Text("  $name · %.1f MiB".format(peakBytes / 1048576.0),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
                 candidate.heapUsage?.let { heap ->
                     val mib = 1024.0 * 1024.0
                     Text(
@@ -181,6 +208,22 @@ private fun RouteDiagnostics(candidate: RouteCandidate) {
                             heap.sampledMaxBytes / mib, heap.limitBytes / mib, heap.intervalMs),
                         style = MaterialTheme.typography.bodySmall
                     )
+                    Text(
+                        "Przydział Androida · standardowy ${memoryManager.memoryClass} MiB · " +
+                            "rozszerzony (largeHeap) ${memoryManager.largeMemoryClass} MiB",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    val thresholds = remember(heap.limitBytes) {
+                        pl.example.gpxgenerator.memory.RouteResourcePolicy.assess(0, 0, heap.limitBytes)
+                    }
+                    Text("Próg ostrzeżenia · %,d węzłów lub %,d dróg".format(thresholds.warningNodes, thresholds.warningWays),
+                        style = MaterialTheme.typography.bodySmall)
+                    Text("Wymagane etapy powyżej · %,d węzłów lub %,d dróg".format(thresholds.maximumNodes, thresholds.maximumWays),
+                        style = MaterialTheme.typography.bodySmall)
+                    for ((stage, maximum) in heap.stageMaxBytes) {
+                        Text("$stage · maksimum %.1f MiB".format(maximum / mib),
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                     Text("Pomiar sterty całej aplikacji; nie obejmuje pamięci natywnej. Krótkie skoki mogą nie trafić w próbkę.",
                         style = MaterialTheme.typography.bodySmall)
                 }

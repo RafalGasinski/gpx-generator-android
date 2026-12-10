@@ -3,6 +3,9 @@ package pl.example.gpxgenerator
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
+import pl.example.gpxgenerator.memory.RouteResourceAssessment
+import pl.example.gpxgenerator.memory.RouteResourcesException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -10,8 +13,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.example.gpxgenerator.gpx.GpxExporter
-import pl.example.gpxgenerator.routing.BrowserGpxTransfer
 import pl.example.gpxgenerator.routing.WebGpxTarget
+import pl.example.gpxgenerator.routing.BrowserGpxTransfer
 import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.location.AddressSearch
 import pl.example.gpxgenerator.location.SearchResultAddress
@@ -19,6 +22,14 @@ import pl.example.gpxgenerator.model.GeoPoint
 import pl.example.gpxgenerator.ui.MapSelectionMode
 import pl.example.gpxgenerator.offline.packs.RoadPackInfo
 import pl.example.gpxgenerator.generator.ViaRoutePlanner
+
+enum class RouteResourceChoice { GENERATE_GPX, STAGES, CANCEL }
+
+data class RouteResourceConfirmation(
+    val assessment: RouteResourceAssessment,
+    val roadbookRequested: Boolean,
+    val response: CompletableDeferred<RouteResourceChoice> = CompletableDeferred()
+)
 
 enum class GeneratorTab(val label: String) {
     ROUTE("Trasa"), MAPS("Mapy"), RESULT("Wynik"), OPTIONS("Opcje")
@@ -30,6 +41,33 @@ data class ViaPointInput(val id: Long, val query: String = "", val point: GeoPoi
 /** Form state and task lifetime survive Activity recreation, including screen rotation. */
 class GeneratorViewModel : ViewModel() {
     val taskScope get() = viewModelScope
+    val resourceConfirmation = mutableStateOf<RouteResourceConfirmation?>(null)
+    val resourceLimit = mutableStateOf<RouteResourcesException?>(null)
+
+    suspend fun confirmResourceUsage(assessment: RouteResourceAssessment,
+                                     roadbookRequested: Boolean): RouteResourceChoice = withContext(Dispatchers.Main.immediate) {
+        val request = RouteResourceConfirmation(assessment, roadbookRequested)
+        resourceConfirmation.value = request
+        try { request.response.await() }
+        finally { if (resourceConfirmation.value === request) resourceConfirmation.value = null }
+    }
+
+    fun useStagedRouting() {
+        invalidateRoute()
+        selectedTab.value = GeneratorTab.ROUTE
+        if (loopMode.value) {
+            statusMessage.value = "Zmniejsz długość pętli lub wybierz trasę z punktami via."
+            return
+        }
+        stagedRouting.value = true
+        if (viaPoints.value.isEmpty()) {
+            addVia()
+            statusMessage.value = "Ustaw punkt via dzielący trasę na mniejsze etapy."
+        } else {
+            statusMessage.value = "Wybrano wyznaczanie etapami. Jeśli pojedynczy etap jest zbyt duży, dodaj kolejne via."
+        }
+    }
+
     val selectedTab = mutableStateOf(GeneratorTab.ROUTE)
     val routingErrorDetails = mutableStateOf<Pair<String, String>?>(null)
     val isLocatingStart = mutableStateOf(false)
@@ -54,6 +92,16 @@ class GeneratorViewModel : ViewModel() {
     val liveProgressText = mutableStateOf("Przygotowywanie...")
     internal val startSearch = AddressSearch()
     internal val endSearch = AddressSearch()
+    private val viaSearches = mutableMapOf<Long, AddressSearch>()
+
+    internal fun viaSearch(id: Long): AddressSearch {
+        require(viaPoints.value.any { it.id == id })
+        return viaSearches.getOrPut(id) { AddressSearch() }
+    }
+
+    fun clearViaSearches() {
+        viaSearches.values.forEach { it.clear() }
+    }
     val currentCandidate = mutableStateOf<RouteCandidate?>(null)
     val isExportingWeb = mutableStateOf(false)
     private var browserTransfer: Job? = null
@@ -73,6 +121,7 @@ class GeneratorViewModel : ViewModel() {
     val isImportingMap = mutableStateOf(false)
     val importProgress = mutableStateOf("")
     val roadSourceInitialized = mutableStateOf(false)
+    val stagedRouting = mutableStateOf(false)
     val viaPoints = mutableStateOf<List<ViaPointInput>>(emptyList())
     val selectedViaId = mutableStateOf<Long?>(null)
     private var nextViaId = 1L
@@ -90,13 +139,16 @@ class GeneratorViewModel : ViewModel() {
                 }
                 isError.value = false
                 statusMessage.value = "Oczekiwanie na pobranie GPX przez ${target.label}…"
-                val delivered = BrowserGpxTransfer.deliver(target, bytes) { url ->
+                val transfer = BrowserGpxTransfer.deliver(target, bytes) { url ->
                     withContext(Dispatchers.Main.immediate) { openEditor(url) }
                 }
                 if (currentCandidate.value === candidate) {
-                    isError.value = !delivered
-                    statusMessage.value = if (delivered) "Przekazano plik GPX do przeglądarki."
-                        else "Przeglądarka nie pobrała GPX dla ${target.label} w ciągu 2 minut. Ponów otwarcie lub wybierz ręczny import."
+                    isError.value = !transfer.delivered
+                    statusMessage.value = when {
+                        transfer.delivered -> "Wysłano GPX do przeglądarki (${transfer.lastRequest})."
+                        transfer.lastRequest == null -> "Przez 2 minuty do telefonu nie dotarło żądanie pliku GPX dla ${target.label}."
+                        else -> "Odebrano żądanie ${transfer.lastRequest}, ale plik GPX nie został przekazany w ciągu 2 minut."
+                    }
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -155,13 +207,24 @@ class GeneratorViewModel : ViewModel() {
         return id
     }
 
+    fun selectRoutePoint(mode: MapSelectionMode) {
+        mapSelectionMode.value = mode
+        mapFocusRequest.value = when (mode) {
+            MapSelectionMode.SET_START -> startPoint.value
+            MapSelectionMode.SET_END -> endPoint.value
+            else -> null
+        }
+    }
+
     fun selectVia(id: Long) {
         if (viaPoints.value.none { it.id == id }) return
         selectedViaId.value = id
         mapSelectionMode.value = MapSelectionMode.SET_VIA
+        mapFocusRequest.value = viaPoints.value.first { it.id == id }.point
     }
 
     fun removeVia(id: Long) {
+        viaSearches.remove(id)?.clear()
         viaPoints.value = viaPoints.value.filterNot { it.id == id }
         if (selectedViaId.value == id) {
             selectedViaId.value = null
@@ -182,11 +245,13 @@ class GeneratorViewModel : ViewModel() {
     }
 
     fun editViaQuery(id: Long, query: String) {
+        viaSearches[id]?.clear()
         updateVia(id) { it.copy(query = query, point = null, results = emptyList(), isSearching = false, revision = it.revision + 1) }
         invalidateRoute()
     }
 
     fun setViaPoint(id: Long, point: GeoPoint, label: String = "Punkt z mapy") {
+        viaSearches[id]?.clear()
         updateVia(id) { it.copy(point = point, query = label, results = emptyList(), isSearching = false, revision = it.revision + 1) }
         invalidateRoute()
     }
@@ -204,6 +269,8 @@ class GeneratorViewModel : ViewModel() {
     }
 
     fun clearViaPoints() {
+        clearViaSearches()
+        viaSearches.clear()
         viaPoints.value = emptyList()
         selectedViaId.value = null
         if (mapSelectionMode.value == MapSelectionMode.SET_VIA) mapSelectionMode.value = MapSelectionMode.SET_START
@@ -215,6 +282,8 @@ class GeneratorViewModel : ViewModel() {
     }
 
     fun invalidateRoute() {
+        resourceConfirmation.value?.response?.complete(RouteResourceChoice.CANCEL)
+        resourceLimit.value = null
         cancelStartLocation()
         startLocationHint.value = null
         mapFocusRequest.value = null

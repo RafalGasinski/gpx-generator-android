@@ -15,8 +15,8 @@ import kotlinx.coroutines.withContext
 import pl.example.gpxgenerator.GeneratorViewModel
 import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.gpx.GpxExporter
-import pl.example.gpxgenerator.routing.WebExportRequest
 import pl.example.gpxgenerator.routing.WebGpxTarget
+import pl.example.gpxgenerator.routing.WebExportRequest
 import pl.example.gpxgenerator.routing.WebNavHelper
 import pl.example.gpxgenerator.routing.WebToolInfo
 
@@ -45,7 +45,8 @@ fun WebExportActions(candidate: RouteCandidate, model: GeneratorViewModel) {
                     "mapy_cz_web" -> "Zapisano GPX. Zaloguj się w Mapy.com i wybierz Narzędzia → Importuj GPX."
                     else -> "Zapisano GPX. W ${request.tool.displayName} wybierz import i wskaż zapisany plik."
                 }
-                WebNavHelper.openEditor(app, request.tool.url)
+                if (request.tool == WebNavHelper.MAPY_WEB) WebNavHelper.openBrowser(app, request.tool.url)
+                else WebNavHelper.openEditor(app, request.tool.url)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 model.isError.value = true
@@ -71,22 +72,24 @@ fun WebExportActions(candidate: RouteCandidate, model: GeneratorViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Edytory WWW", style = MaterialTheme.typography.titleSmall)
         val tools = WebNavHelper.WEB_TOOLS
-        WebGpxTarget.entries.forEach { target ->
-            Button(onClick = {
-                model.openWebGpx(target, candidate) { url ->
-                    when (target) {
-                        WebGpxTarget.MAPY -> WebNavHelper.openBrowser(app, url)
-                        WebGpxTarget.STUDIO -> WebNavHelper.openEditor(app, url)
-                    }
-                }
-            }, enabled = !model.isExportingWeb.value, modifier = Modifier.fillMaxWidth()) {
-                Text("Otwórz ślad w ${target.label}")
-            }
+        Button(onClick = {
+            model.openWebGpx(WebGpxTarget.STUDIO, candidate) { url -> WebNavHelper.openEditor(app, url) }
+        }, enabled = !model.isExportingWeb.value, modifier = Modifier.fillMaxWidth()) {
+            Text("Otwórz ślad w gpx.studio")
         }
-        Text("Import w Mapy.com wymaga zalogowania. Jeśli przeglądarka zapyta o dostęp do sieci lokalnej, zezwól na pobranie śladu z telefonu.",
+        Button(onClick = {
+            model.openWebGpx(WebGpxTarget.MAPY, candidate) { url -> WebNavHelper.openBrowser(app, url) }
+        }, enabled = !model.isExportingWeb.value, modifier = Modifier.fillMaxWidth()) {
+            Text("Otwórz ślad w Mapy.com (test)")
+        }
+        Button(onClick = { export(WebNavHelper.MAPY_WEB) }, enabled = !model.isExportingWeb.value,
+            modifier = Modifier.fillMaxWidth()) {
+            Text("Zapisz GPX i otwórz Mapy.com")
+        }
+        Text("Zapisz plik w Pobranych. W Mapy.com wybierz Narzędzia → Importuj GPX i wskaż zapisany plik.",
             style = MaterialTheme.typography.bodySmall)
         Text("Ręczny import pliku", style = MaterialTheme.typography.titleSmall)
-        Text("Wybierz serwis i zapisz GPX, np. w Pobranych. W Mapy.com zaloguj się i wybierz Narzędzia → Importuj GPX. W gpx.studio wybierz Plik → Otwórz.",
+        Text("Wybierz serwis i zapisz GPX, np. w Pobranych. W gpx.studio wybierz Plik → Otwórz.",
             style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (tool in tools) {

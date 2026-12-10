@@ -20,6 +20,7 @@ internal class AddressSearch {
     private var job: Job? = null
 
     fun search(scope: CoroutineScope, text: String, suggestions: Boolean,
+               localLookup: (suspend (String) -> List<SearchResultAddress>)? = null,
                lookup: suspend (String) -> List<SearchResultAddress>) {
         clear()
         val query = text.trim()
@@ -27,7 +28,10 @@ internal class AddressSearch {
         manualSearchRunning = !suggestions
         job = scope.launch {
             if (suggestions) delay(500)
-            val found = lookup(query)
+            val local = localLookup?.invoke(query).orEmpty()
+            ensureActive()
+            results = local
+            val found = if (local.size >= PLACE_LIMIT) local else mergePlaceResults(local, lookup(query))
             ensureActive()
             results = found
             if (found.isEmpty()) {

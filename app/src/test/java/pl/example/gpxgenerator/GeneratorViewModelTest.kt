@@ -11,6 +11,93 @@ import pl.example.gpxgenerator.ui.MapSelectionMode
 import pl.example.gpxgenerator.location.SearchResultAddress
 
 class GeneratorViewModelTest {
+    @Test fun selectingRoutePointRequestsItsExistingPinOnMap() {
+        val model = GeneratorViewModel()
+        model.selectRoutePoint(MapSelectionMode.SET_END)
+        assertEquals(model.endPoint.value, model.mapFocusRequest.value)
+        model.mapFocusRequest.value = null
+        model.selectRoutePoint(MapSelectionMode.SET_START)
+        assertEquals(model.startPoint.value, model.mapFocusRequest.value)
+        assertEquals(MapSelectionMode.SET_START, model.mapSelectionMode.value)
+        model.startPoint.value = null
+        model.selectRoutePoint(MapSelectionMode.SET_START)
+        assertNull(model.mapFocusRequest.value)
+    }
+
+    @Test(timeout = 5000) fun viaSuggestionsStayWithTheirPointWhenReorderedAndClearWhenSelected() = kotlinx.coroutines.runBlocking {
+        val model = GeneratorViewModel()
+        val a = model.addVia()!!
+        val b = model.addVia()!!
+        val first = model.viaSearch(a)
+        val second = model.viaSearch(b)
+        val kielce = SearchResultAddress("Kielce", GeoPoint(50.86, 20.62))
+        val radom = SearchResultAddress("Radom", GeoPoint(51.40, 21.14))
+        first.search(this, "Kielce", false) { listOf(kielce) }
+        second.search(this, "Radom", false) { listOf(radom) }
+        kotlinx.coroutines.yield()
+        model.moveVia(b, -1)
+        assertSame(first, model.viaSearch(a))
+        assertSame(second, model.viaSearch(b))
+        assertEquals(listOf(kielce), first.results)
+        assertEquals(listOf(radom), second.results)
+        model.setViaPoint(a, kielce.point, kielce.displayName)
+        model.selectVia(a)
+        assertTrue(first.results.isEmpty())
+        assertEquals(listOf(radom), second.results)
+        assertEquals(kielce.point, model.mapFocusRequest.value)
+        model.editViaQuery(b, "Rado")
+        assertTrue(second.results.isEmpty())
+        assertNull(model.viaPoints.value.first { it.id == b }.point)
+    }
+
+    @Test(timeout = 5000) fun removedViaCannotReceiveAnOldProviderResult() = kotlinx.coroutines.runBlocking {
+        val model = GeneratorViewModel()
+        val id = model.addVia()!!
+        val search = model.viaSearch(id)
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val returned = kotlinx.coroutines.CompletableDeferred<Unit>()
+        search.search(this, "Kielce", false) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                started.complete(Unit)
+                release.await()
+                returned.complete(Unit)
+                listOf(SearchResultAddress("Kielce", GeoPoint(50.86, 20.62)))
+            }
+        }
+        started.await()
+        model.removeVia(id)
+        release.complete(Unit)
+        returned.await()
+        kotlinx.coroutines.yield()
+        assertTrue(search.results.isEmpty())
+        assertTrue(model.viaPoints.value.isEmpty())
+    }
+
+    @Test fun stageRequirementCreatesAViaOnlyWhenOneIsMissing() {
+        val model = GeneratorViewModel()
+        model.selectedTab.value = GeneratorTab.RESULT
+        model.useStagedRouting()
+        assertTrue(model.stagedRouting.value)
+        assertEquals(GeneratorTab.ROUTE, model.selectedTab.value)
+        val id = model.viaPoints.value.single().id
+        model.setViaPoint(id, GeoPoint(50.86, 20.62), "Kielce")
+        model.useStagedRouting()
+        assertEquals(listOf(id), model.viaPoints.value.map { it.id })
+        assertNotNull(model.viaPoints.value.single().point)
+    }
+
+    @Test fun changingTheRouteCancelsAPendingResourceConfirmation() {
+        val model = GeneratorViewModel()
+        val assessment = pl.example.gpxgenerator.memory.RouteResourcePolicy.assess(1_600_000, 170_000, 512L * 1048576)
+        val pending = RouteResourceConfirmation(assessment, true)
+        model.resourceConfirmation.value = pending
+        model.resourceLimit.value = pl.example.gpxgenerator.memory.RouteResourcesException(assessment)
+        model.invalidateRoute()
+        assertTrue(pending.response.isCompleted)
+        assertNull(model.resourceLimit.value)
+    }
+
     private val factory = object : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             modelClass.cast(GeneratorViewModel())!!
@@ -25,6 +112,7 @@ class GeneratorViewModelTest {
             oldScreen.startQuery.value = "Wybrany start"
             assertFalse(oldScreen.generateRoadbook.value)
             oldScreen.generateRoadbook.value = true
+            oldScreen.stagedRouting.value = true
             oldScreen.loopMode.value = true
             oldScreen.loopDistance.value = "75"
             oldScreen.loopBearing.value = 225.0
@@ -45,6 +133,7 @@ class GeneratorViewModelTest {
             assertEquals(GeoPoint(49.1, 20.2), newScreen.startPoint.value)
             assertEquals("Wybrany start", newScreen.startQuery.value)
             assertTrue(newScreen.generateRoadbook.value)
+            assertTrue(newScreen.stagedRouting.value)
             assertTrue(newScreen.loopMode.value)
             assertEquals("75", newScreen.loopDistance.value)
             assertEquals(225.0, newScreen.loopBearing.value, 0.0)

@@ -67,6 +67,25 @@ class RoadPackReaderTest {
         assertTrue(result.stats.describe().contains("ODbL"))
     }
 
+    @Test fun filteredReadPreservesRoutableEdgesForBothGravelSettingsAndPackVersions() {
+        for (resource in listOf("two-tiles.gpxroads", "two-tiles-v2.gpxroads")) {
+            val file = fixture(resource)
+            val all = RoadPackReader.read(listOf(file), bounds).roads
+            for (gravel in listOf(false, true)) {
+                val preferences = RoutePreferences(allowGravel = gravel)
+                val filtered = RoadPackReader.read(listOf(file), bounds, null, preferences = preferences).roads
+                val expected = all.ways.filter {
+                    OsmRoadGraph.roadCost(it.highwayType, it.surface, it.motorcycleAccess, preferences) != null
+                }
+                assertEquals(expected, filtered.ways)
+                assertEquals(expected.flatMap { it.nodeIds }.toSet(), filtered.nodes.keys)
+                val baseline = OsmRoadGraph.build(all, preferences)
+                val optimized = OsmRoadGraph.build(filtered, preferences)
+                assertEquals(baseline.adjacency, optimized.adjacency)
+            }
+        }
+    }
+
     @Test fun `v2 preserves roundabouts while v1 remains readable`() {
         val old = RoadPackReader.read(listOf(fixture()), bounds).roads
         val current = RoadPackReader.read(listOf(fixture("two-tiles-v2.gpxroads")), bounds).roads
