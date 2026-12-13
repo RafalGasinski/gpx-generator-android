@@ -18,7 +18,8 @@ import pl.example.gpxgenerator.location.SearchResultAddress
 @Composable
 internal fun AddressSearchField(label: String, query: String, enabled: Boolean, search: AddressSearch,
                                scope: CoroutineScope, onEdit: (String) -> Unit, onSelect: (SearchResultAddress) -> Unit,
-                               onSubmit: (() -> Boolean)? = null) {
+                               onSubmit: (() -> Boolean)? = null,
+                               requestChange: (() -> Unit) -> Unit = { it() }) {
     val app = LocalContext.current.applicationContext
     val uriHandler = LocalUriHandler.current
     val focus = LocalFocusManager.current
@@ -27,9 +28,11 @@ internal fun AddressSearchField(label: String, query: String, enabled: Boolean, 
         OutlinedTextField(
             value = query,
             onValueChange = { text ->
-                onEdit(text)
-                search.search(scope, text, suggestions = true,
-                    localLookup = { GeocoderHelper.findSettlements(app, it) }) { GeocoderHelper.findWithAndroid(app, it) }
+                requestChange {
+                    onEdit(text)
+                    search.search(scope, text, suggestions = true,
+                        localLookup = { GeocoderHelper.findSettlements(app, it) }) { GeocoderHelper.findWithAndroid(app, it) }
+                }
             },
             label = { Text(label) }, singleLine = true, enabled = enabled, modifier = Modifier.weight(1f)
         )
@@ -48,9 +51,11 @@ internal fun AddressSearchField(label: String, query: String, enabled: Boolean, 
                 search.results.forEach { result ->
                     Text(result.displayName, style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.fillMaxWidth().clickable(enabled = enabled) {
-                            search.clear()
-                            onSelect(result)
-                            focus.clearFocus()
+                            requestChange {
+                                search.clear()
+                                onSelect(result)
+                                focus.clearFocus()
+                            }
                         }.padding(12.dp))
                 }
                 Text("Indeks miejscowości © OpenStreetMap contributors · ODbL",

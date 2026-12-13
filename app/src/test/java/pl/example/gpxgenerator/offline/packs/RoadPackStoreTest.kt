@@ -53,4 +53,23 @@ class RoadPackStoreTest {
             assertThrows(IOException::class.java) { store.import("test.$extension", bytes().inputStream()) }
         }
     }
+
+    @Test fun `remove all clears installed and damaged maps plus release but preserves external files`() {
+        val directory = temp.newFolder()
+        val store = RoadPackStore(directory)
+        val original = temp.newFile("original.gpxroads").also { it.writeBytes(bytes()) }
+        original.inputStream().use { store.import("first.gpxroads", it) }
+        store.import("second.gpxroads", bytes().inputStream())
+        val damaged = java.io.File(directory, "damaged.gpxroads").also { it.writeText("broken") }
+        store.identifyRelease("pl-2026-11-30-r01")
+
+        store.removeAll()
+
+        assertTrue(RoadPackStore(directory).packs().isEmpty())
+        assertNull(store.release())
+        assertFalse(damaged.exists())
+        assertTrue(directory.listFiles()!!.isEmpty())
+        assertArrayEquals(bytes(), original.readBytes())
+        store.removeAll()
+    }
 }

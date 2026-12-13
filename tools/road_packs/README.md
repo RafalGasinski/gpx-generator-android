@@ -1,5 +1,15 @@
 # Paczki dróg OSM
 
+Automatyczny upload R2 działa; 2026-12-13 potwierdzono rzeczywisty zapis,
+odczyt, SHA i ponowienie na małym wydaniu syntetycznym. Pełnej nowej Polski
+nie publikowano w ramach tego testu.
+Główna ścieżka: `release_local.py update --publish`; sam upload gotowego zestawu:
+`release_local.py publish <bundle>`.
+Konfiguracja i krótki przebieg w [INSTRUKCJA.md](INSTRUKCJA.md).
+Upload wymaga opcjonalnych zależności `requirements-publish.txt`; zwykły build
+pozostaje niezależny od R2. Wgrywane są tylko zweryfikowane paczki, archiwalny
+katalog wydania i na końcu aktywny katalog; stare wydania nie są usuwane.
+
 Własne paczki `.gpxroads` są alternatywą dla Overpass. Nie wymagają OsmAnd.
 Na komputerze przetwarzamy wyciągi OSM PBF; telefon importuje gotowy, znacznie
 mniejszy zestaw dróg i czyta tylko fragmenty przecinające obszar trasy.
@@ -14,7 +24,19 @@ Jednorazowe przygotowanie środowiska Pythona na Macu:
 ```sh
 python3.9 -m venv .venv-road-packs
 .venv-road-packs/bin/python -m pip install -r tools/road_packs/requirements-boundaries.txt
+.venv-road-packs/bin/python -m pip install -r tools/road_packs/requirements-publish.txt
 ```
+
+Przed publikacją załaduj lokalne ustawienia bucketa i klucze z głównego `.env`:
+
+```sh
+set -a
+source .env
+set +a
+```
+
+`release_local.py` nie wczytuje tego pliku samodzielnie. Dostęp R2 może też
+pochodzić z lokalnego profilu AWS. Szczegóły w [krótkiej instrukcji](INSTRUKCJA.md).
 
 ### Aktualizacja dróg z internetu
 
@@ -24,15 +46,23 @@ rozmiary, MD5 i czas OSM z nagłówków. Następnie pobiera brakujące PBF-y,
 buduje paczki i weryfikuje je czytnikiem Androida.
 
 ```sh
-.venv-road-packs/bin/python tools/road_packs/release_local.py update
+.venv-road-packs/bin/python tools/road_packs/release_local.py update --publish
 ```
 
+`--publish` dodaje upload po walidacji; bez tej opcji zestaw powstaje wyłącznie lokalnie.
+Publikator najpierw sprawdza konfigurację R2, aby błędne poświadczenia nie wyszły
+dopiero po kosztownej budowie. Katalog aplikacji przełącza dopiero na końcu.
+
 Aby wcześniej sprawdzić dostępną datę, pokrycie i rozmiar pełnego zestawu,
-dodaj `--check-only`. Ta opcja pobiera indeks, listy plików, sumy i nagłówki.
+uruchom osobno `update --check-only`, bez `--publish`. Ta opcja pobiera indeks,
+listy plików, sumy i nagłówki; nie można jej łączyć z publikacją.
 Datowane adresy pozwalają wznowić pobieranie w ramach tej samej wersji danych.
 
-Wynik pojawia się w `paczki-testowe/wydania-lokalne/pl-RRRR-MM-DD/`, według
-daty danych OSM. Jeśli wydanie już istnieje, skrypt sprawdza jego źródła i paczki.
+Wynik pojawia się w `paczki-testowe/wydania-lokalne/pl-RRRR-MM-DD-r01/`, według
+daty danych OSM. Końcówka `r01` oznacza pierwszą rewizję. Numer rewizji najnowszego
+snapshotu wybierzesz przez `update --revision 2`, otrzymując `r02`.
+Do przebudowy archiwalnego snapshotu użyj `build` z jego planem źródeł i nową rewizją. Jeśli wydanie już istnieje,
+skrypt sprawdza jego źródła i paczki.
 Pliki wejściowe oraz baza robocza trafiają do `.artifacts/production/updates/RRRR-MM-DD/`.
 Każda nowa data wymaga pełnych PBF-ów i zajmuje osobne miejsce na dysku.
 Granice krajów pochodzą z zasobów APK. Przy aktualizacji dróg skrypt podaje
@@ -44,7 +74,7 @@ Dla snapshotu z 30 listopada 2026 poniższe polecenie wykorzystuje
 lokalne PBF-y i bazę SQLite z ostatniej budowy:
 
 ```sh
-.venv-road-packs/bin/python tools/road_packs/release_local.py build pl-2026-11-30-r1 \
+.venv-road-packs/bin/python tools/road_packs/release_local.py build pl-2026-11-30-r01 \
   --work .artifacts/production/pilot-border/eight-work
 ```
 
@@ -52,13 +82,13 @@ Skrypt dobiera ekstrakty, przygotowuje pokrycie brzegowe i buduje paczki.
 Następnie uruchamia czytnik Androida, który sprawdza katalog, rozmiary,
 SHA-256 plików i kafelków, zgodność manifestów oraz trasę Kraków–Żywiec.
 Po przejściu testu gotowy folder pojawia się w Finderze pod
-`paczki-testowe/wydania-lokalne/pl-2026-11-30-r1/`. Zawiera
-`releases/pl-2026-11-30-r1/*.gpxroads` i `catalog/regions.json`.
+`paczki-testowe/wydania-lokalne/pl-2026-11-30-r01/`. Zawiera
+`releases/pl-2026-11-30-r01/*.gpxroads` i `catalog/regions.json`.
 Każde wydanie ma własny identyfikator. Po nieudanej próbie można ponowić
 to samo polecenie. Gotowe wydanie można sprawdzić ponownie:
 
 ```sh
-python3.9 tools/road_packs/release_local.py verify paczki-testowe/wydania-lokalne/pl-2026-11-30-r1
+python3.9 tools/road_packs/release_local.py verify paczki-testowe/wydania-lokalne/pl-2026-11-30-r01
 ```
 
 Domyślnie budowa czyta indeks `.artifacts/production/geofabrik-index-grid-v1.json`
@@ -68,9 +98,10 @@ zgodny indeks, plan źródeł i granice, po czym wskaż je opcjami `--index`,
 `--source-plan`, `--grid` i `--borders`. Zmiana samego ID wydania zachowuje
 datę danych. Bez `--work` skrypt dobiera katalog roboczy według daty snapshotu.
 
-W przyszłym kroku publikacji na R2 wejściem będzie zweryfikowany folder wydania.
-Najpierw należy wysłać i sprawdzić pliki wymienione w katalogu pod kluczami
-`releases/<id>/`, a na końcu opublikować `catalog/regions.json`.
+Wejściem publikatora R2 jest zweryfikowany folder wydania (`publish <bundle>`).
+Skrypt sam wysyła i sprawdza paczki pod `releases/<id>/`, zapisuje kopię katalogu
+wydania w `releases/<id>/regions.json`, a na końcu publikuje `catalog/regions.json`.
+Zgodne istniejące pliki są pomijane po weryfikacji. Stare wydania pozostają na R2.
 
 ## Przygotowanie
 
@@ -399,6 +430,9 @@ trzy testowe Beskidy. Niezgodne stare paczki testowe trzeba usunąć przed insta
 innego snapshotu (aktualny guard nie dopuszcza mieszania źródeł/formatów).
 
 ## Uruchomione przygotowanie źródeł — 2026-12-01
+
+Opis historyczny pierwotnej budowy. Aktualny proces z automatycznym uploadem
+to `release_local.py update --publish`, opisany na początku dokumentu.
 
 Zweryfikowany zestaw `plans/geofabrik-sources-2026-11-30.json` zawiera23datowane
 wyciągi z download.geofabrik.de, razem9 766 693 490bajtów. Preflight sprawdził

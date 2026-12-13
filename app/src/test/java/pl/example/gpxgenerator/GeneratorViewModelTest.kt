@@ -11,6 +11,124 @@ import pl.example.gpxgenerator.ui.MapSelectionMode
 import pl.example.gpxgenerator.location.SearchResultAddress
 
 class GeneratorViewModelTest {
+    private fun readyRoute(model: GeneratorViewModel): pl.example.gpxgenerator.generator.RouteCandidate {
+        val start = requireNotNull(model.startPoint.value)
+        val end = requireNotNull(model.endPoint.value)
+        return pl.example.gpxgenerator.generator.RouteCandidate(start, end, listOf(start, end),
+            pl.example.gpxgenerator.model.RoutePreferences(), 100.0, 2).also {
+            model.currentCandidate.value = it
+            model.statusMessage.value = "Trasa gotowa"
+        }
+    }
+
+    @Test fun changingRouteModeWaitsForConfirmationInBothDirections() {
+        for (original in listOf(false, true)) {
+            val model = GeneratorViewModel()
+            model.loopMode.value = original
+            val route = readyRoute(model)
+            model.requestLoopMode(!original)
+            assertEquals(original, model.loopMode.value)
+            assertSame(route, model.currentCandidate.value)
+            assertEquals("Trasa gotowa", model.statusMessage.value)
+            assertNotNull(model.pendingRouteChange.value)
+            model.confirmRouteChange()
+            assertEquals(!original, model.loopMode.value)
+            assertNull(model.currentCandidate.value)
+            assertNull(model.pendingRouteChange.value)
+        }
+    }
+
+    @Test fun cancellingAnEditPreservesRoutePinsAndSettings() {
+        val model = GeneratorViewModel()
+        val route = readyRoute(model)
+        val point = model.startPoint.value
+        model.requestRouteChange {
+            model.startPoint.value = GeoPoint(51.0, 21.0)
+            model.allowGravel.value = true
+        }
+        model.cancelRouteChange()
+        model.confirmRouteChange()
+        assertSame(route, model.currentCandidate.value)
+        assertEquals(point, model.startPoint.value)
+        assertFalse(model.allowGravel.value)
+    }
+
+    @Test fun confirmationAppliesTheOriginalEditOnceThenAllowsFurtherEditing() {
+        val model = GeneratorViewModel()
+        readyRoute(model)
+        var actions = 0
+        model.requestRouteChange { actions++; model.allowGravel.value = true }
+        assertEquals(0, actions)
+        assertFalse(model.allowGravel.value)
+        model.confirmRouteChange()
+        model.confirmRouteChange()
+        assertEquals(1, actions)
+        assertTrue(model.allowGravel.value)
+        assertNull(model.currentCandidate.value)
+        model.requestRouteChange { actions++ }
+        assertEquals(2, actions)
+        assertNull(model.pendingRouteChange.value)
+    }
+
+    @Test fun selectingTheCurrentModeOrViewingPinsDoesNotDiscardTheResult() {
+        val model = GeneratorViewModel()
+        val route = readyRoute(model)
+        model.requestLoopMode(false)
+        model.selectRoutePoint(MapSelectionMode.SET_END)
+        model.selectedTab.value = GeneratorTab.RESULT
+        assertSame(route, model.currentCandidate.value)
+        assertNull(model.pendingRouteChange.value)
+    }
+
+    @Test fun noResultMeansImmediateModeChangeWithoutWarning() {
+        val model = GeneratorViewModel()
+        model.requestLoopMode(true)
+        assertTrue(model.loopMode.value)
+        assertNull(model.pendingRouteChange.value)
+        model.requestLoopMode(false)
+        assertFalse(model.loopMode.value)
+    }
+
+    @Test fun staleConfirmationCannotDeleteAReplacementResult() {
+        val model = GeneratorViewModel()
+        readyRoute(model)
+        var changed = false
+        model.requestRouteChange { changed = true }
+        val newer = requireNotNull(model.currentCandidate.value).copy(estimatedDistanceKm = 101.0)
+        model.currentCandidate.value = newer
+        model.confirmRouteChange()
+        assertFalse(changed)
+        assertSame(newer, model.currentCandidate.value)
+    }
+
+    @Test fun generatingRouteCannotBeEditedThroughTheConfirmationGate() {
+        val model = GeneratorViewModel()
+        val route = readyRoute(model)
+        model.isLoading.value = true
+        var changed = false
+        model.requestRouteChange { changed = true }
+        model.requestLoopMode(true)
+        assertFalse(changed)
+        assertFalse(model.loopMode.value)
+        assertNull(model.pendingRouteChange.value)
+        assertSame(route, model.currentCandidate.value)
+    }
+
+    @Test fun pendingEditSurvivesScreenRecreationWithTheRetainedViewModel() {
+        val store = ViewModelStore()
+        try {
+            val old = ViewModelProvider(store, factory)[GeneratorViewModel::class.java]
+            val route = readyRoute(old)
+            old.requestLoopMode(true)
+            val recreated = ViewModelProvider(store, factory)[GeneratorViewModel::class.java]
+            assertNotNull(recreated.pendingRouteChange.value)
+            assertSame(route, recreated.currentCandidate.value)
+            recreated.cancelRouteChange()
+            assertFalse(recreated.loopMode.value)
+            assertSame(route, recreated.currentCandidate.value)
+        } finally { store.clear() }
+    }
+
     @Test fun selectingRoutePointRequestsItsExistingPinOnMap() {
         val model = GeneratorViewModel()
         model.selectRoutePoint(MapSelectionMode.SET_END)

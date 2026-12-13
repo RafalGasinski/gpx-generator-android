@@ -16,6 +16,16 @@ internal fun RoadPackCatalog.regionNamesByPack(): Map<String, List<String>> {
 
 internal val RoadPackInfo.catalogId get() = file.nameWithoutExtension.removePrefix("download-")
 
+/** A shared file alone does not mean that its neighboring province is installed. */
+internal fun RoadPackCatalog.completeRegionNames(installed: List<RoadPackInfo>): Set<String> {
+    return completeRegionNames(regions.associate { it.name to it.packIds.toSet() }, installed)
+}
+
+internal fun completeRegionNames(selections: Map<String, Set<String>>, installed: List<RoadPackInfo>): Set<String> {
+    val ids = installed.map { it.catalogId }.toSet()
+    return selections.filterValues { it.isNotEmpty() && ids.containsAll(it) }.keys
+}
+
 private val subTileId = Regex("""pl-x(\d{4})-y(\d{4})-s(?:01|02)""")
 
 // Smaller border tiles inherit the province selection of their original one-degree tile.
@@ -34,7 +44,8 @@ internal fun installedPackAreas(
     packs: List<RoadPackInfo>,
     regionsByPack: Map<String, List<String>>,
     townsByImportance: List<SearchResultAddress>,
-    displayRegionsByPack: Map<String, String> = emptyMap()
+    displayRegionsByPack: Map<String, String> = emptyMap(),
+    completeRegions: Set<String>? = null
 ): Map<String, List<InstalledPackArea>> {
     val order = Collator.getInstance(Locale.forLanguageTag("pl"))
     val groups = mutableMapOf<String, MutableList<InstalledPackArea>>()
@@ -42,8 +53,14 @@ internal fun installedPackAreas(
         val regions = regionsFor(pack.catalogId, regionsByPack).distinct().sortedWith(order)
         val label = if ('°' in pack.name) areaLabel(pack, townsByImportance) else pack.name
         val row = InstalledPackArea(pack, label, regions)
-        val region = displayRegionsByPack[pack.catalogId] ?: regions.firstOrNull() ?: "Pozostałe mapy"
-        groups.getOrPut(region) { mutableListOf() }.add(row)
+        // The catalog's region is a download selection (including routing margins),
+        // whereas the bundled dominant province describes the physical file area.
+        val eligible = if (completeRegions == null) regions else regions.filter { it in completeRegions }
+        val dominant = displayRegionsByPack[pack.catalogId]
+        val region = if (completeRegions == null) dominant ?: eligible.firstOrNull()
+            else dominant?.takeIf { it in eligible } ?: eligible.firstOrNull()
+        val group = region ?: "Pozostałe mapy"
+        groups.getOrPut(group) { mutableListOf() }.add(row)
     }
     return groups.toSortedMap(compareBy<String> { it == "Pozostałe mapy" }.then(order))
         .mapValues { (_, rows) -> rows.sortedWith(compareBy(order) { it.label }) }

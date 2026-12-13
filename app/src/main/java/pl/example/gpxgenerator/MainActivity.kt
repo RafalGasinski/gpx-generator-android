@@ -105,7 +105,9 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
     val store = remember(context) { RoadPackStore(File(context.filesDir, "road_packs")) }
     LaunchedEffect(model) {
         if (!model.roadSourceInitialized.value) {
-            model.offlinePacks.value = withContext(Dispatchers.IO) { store.packs() }
+            val (packs, release) = withContext(Dispatchers.IO) { store.packs() to store.release() }
+            model.offlinePacks.value = packs
+            model.installedRoadRelease.value = release
             model.useOfflineRoads.value = context.getSharedPreferences("road_source", Context.MODE_PRIVATE)
                 .getBoolean("offline_packs", false)
             model.roadSourceInitialized.value = true
@@ -118,6 +120,7 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
     }
     ObserveInstalledRegions(model)
     pl.example.gpxgenerator.ui.RouteResourceDialogs(model)
+    pl.example.gpxgenerator.ui.RouteChangeDialog(model)
     val selected by model.selectedTab
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
@@ -339,7 +342,7 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
             )
 
             AddressSearchField("Start · adres lub miejsce", startQuery, !isLoading && !model.isLocatingStart.value,
-                model.startSearch, scope,
+                model.startSearch, scope, requestChange = model::requestRouteChange,
                 onEdit = { text ->
                     model.invalidateRoute()
                     startQuery = text
@@ -356,7 +359,7 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
             CurrentLocationButton(model)
 
             if (!model.loopMode.value) {
-                AddressSearchField("Meta · adres lub miejsce", endQuery, !isLoading, model.endSearch, scope,
+                AddressSearchField("Meta · adres lub miejsce", endQuery, !isLoading, model.endSearch, scope, requestChange = model::requestRouteChange,
                     onEdit = { text ->
                         model.invalidateRoute()
                         endQuery = text
@@ -397,40 +400,46 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                 selectionMode = if (isLoading) MapSelectionMode.VIEW_ONLY else if (model.loopMode.value) MapSelectionMode.SET_START else mapSelectionMode,
                 viaPoints = if (model.loopMode.value) currentCandidate?.viaPoints?.mapIndexed { index, point -> ViaMapPoint(-index.toLong() - 1, index + 1, point) }.orEmpty() else model.viaPoints.value.mapIndexedNotNull { index, via -> via.point?.let { ViaMapPoint(via.id, index + 1, it) } },
                 selectedViaId = model.selectedViaId.value,
-                onViaPointSet = { id, point -> model.setViaPoint(id, point) },
+                onViaPointSet = { id, point -> model.requestRouteChange { model.setViaPoint(id, point) } },
                 onMarkerSelected = { mode, id ->
                     if (mode == MapSelectionMode.SET_VIA && id != null) model.selectVia(id)
                     else model.selectRoutePoint(mode)
                 },
                 onPointSelected = { clickedPt ->
-                    model.invalidateRoute()
-                    if (model.loopMode.value || mapSelectionMode == MapSelectionMode.SET_START) {
-                        model.startSearch.clear()
-                        startPoint = clickedPt
-                        startCoordText = String.format(Locale.US, "%.4f, %.4f", clickedPt.latitude, clickedPt.longitude)
-                        startQuery = "Punkt z mapy"
-                    } else if (mapSelectionMode == MapSelectionMode.SET_END) {
-                        model.endSearch.clear()
-                        endPoint = clickedPt
-                        endCoordText = String.format(Locale.US, "%.4f, %.4f", clickedPt.latitude, clickedPt.longitude)
-                        endQuery = "Punkt z mapy"
-                    } else if (mapSelectionMode == MapSelectionMode.SET_VIA) {
-                        model.selectedViaId.value?.let { model.setViaPoint(it, clickedPt) }
+                    model.requestRouteChange {
+                        model.invalidateRoute()
+                        if (model.loopMode.value || mapSelectionMode == MapSelectionMode.SET_START) {
+                            model.startSearch.clear()
+                            startPoint = clickedPt
+                            startCoordText = String.format(Locale.US, "%.4f, %.4f", clickedPt.latitude, clickedPt.longitude)
+                            startQuery = "Punkt z mapy"
+                        } else if (mapSelectionMode == MapSelectionMode.SET_END) {
+                            model.endSearch.clear()
+                            endPoint = clickedPt
+                            endCoordText = String.format(Locale.US, "%.4f, %.4f", clickedPt.latitude, clickedPt.longitude)
+                            endQuery = "Punkt z mapy"
+                        } else if (mapSelectionMode == MapSelectionMode.SET_VIA) {
+                            model.selectedViaId.value?.let { model.setViaPoint(it, clickedPt) }
+                        }
                     }
                 },
                 onStartPointSet = { draggedPt ->
-                    model.invalidateRoute()
-                    model.startSearch.clear()
-                    startPoint = draggedPt
-                    startCoordText = String.format(Locale.US, "%.4f, %.4f", draggedPt.latitude, draggedPt.longitude)
-                    startQuery = "Przesunięty Start"
+                    model.requestRouteChange {
+                        model.invalidateRoute()
+                        model.startSearch.clear()
+                        startPoint = draggedPt
+                        startCoordText = String.format(Locale.US, "%.4f, %.4f", draggedPt.latitude, draggedPt.longitude)
+                        startQuery = "Przesunięty Start"
+                    }
                 },
                 onEndPointSet = { draggedPt ->
-                    model.invalidateRoute()
-                    model.endSearch.clear()
-                    endPoint = draggedPt
-                    endCoordText = String.format(Locale.US, "%.4f, %.4f", draggedPt.latitude, draggedPt.longitude)
-                    endQuery = "Przesunięta Meta"
+                    model.requestRouteChange {
+                        model.invalidateRoute()
+                        model.endSearch.clear()
+                        endPoint = draggedPt
+                        endCoordText = String.format(Locale.US, "%.4f, %.4f", draggedPt.latitude, draggedPt.longitude)
+                        endQuery = "Przesunięta Meta"
+                    }
                 }
             )
 
@@ -465,11 +474,13 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                     OutlinedTextField(
                         value = startCoordText,
                         onValueChange = {
-                            model.startSearch.clear()
-                            startCoordText = it
-                            model.invalidateRoute()
-                            runCatching {
-                                startPoint = parseGeoPoint(it)
+                            model.requestRouteChange {
+                                model.startSearch.clear()
+                                startCoordText = it
+                                model.invalidateRoute()
+                                runCatching {
+                                    startPoint = parseGeoPoint(it)
+                                }
                             }
                         },
                         label = { Text("Start: lat, lon") },
@@ -480,11 +491,13 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                     if (!model.loopMode.value) OutlinedTextField(
                         value = endCoordText,
                         onValueChange = {
-                            model.endSearch.clear()
-                            endCoordText = it
-                            model.invalidateRoute()
-                            runCatching {
-                                endPoint = parseGeoPoint(it)
+                            model.requestRouteChange {
+                                model.endSearch.clear()
+                                endCoordText = it
+                                model.invalidateRoute()
+                                runCatching {
+                                    endPoint = parseGeoPoint(it)
+                                }
                             }
                         },
                         label = { Text("Meta: lat, lon") },
@@ -505,16 +518,18 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                         PRESETS.forEach { preset ->
                             SuggestionChip(
                                 onClick = {
-                                    model.clearViaPoints()
-                                    model.invalidateRoute()
-                                    model.startSearch.clear()
-                                    model.endSearch.clear()
-                                    startCoordText = preset.start
-                                    endCoordText = preset.end
-                                    startPoint = parseGeoPoint(preset.start)
-                                    endPoint = parseGeoPoint(preset.end)
-                                    startQuery = preset.title.split("(").first().trim()
-                                    endQuery = preset.title.split("->").last().replace(")", "").trim()
+                                    model.requestRouteChange {
+                                        model.clearViaPoints()
+                                        model.invalidateRoute()
+                                        model.startSearch.clear()
+                                        model.endSearch.clear()
+                                        startCoordText = preset.start
+                                        endCoordText = preset.end
+                                        startPoint = parseGeoPoint(preset.start)
+                                        endPoint = parseGeoPoint(preset.end)
+                                        startQuery = preset.title.split("(").first().trim()
+                                        endQuery = preset.title.split("->").last().replace(")", "").trim()
+                                    }
                                 },
                                 label = { Text(preset.title) }
                             )
@@ -540,8 +555,10 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                 Checkbox(
                     checked = model.generateRoadbook.value,
                     onCheckedChange = {
-                        model.generateRoadbook.value = it
-                        model.invalidateRoute()
+                        model.requestRouteChange {
+                            model.generateRoadbook.value = it
+                            model.invalidateRoute()
+                        }
                     },
                     enabled = !isLoading
                 )
@@ -558,8 +575,10 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                 Checkbox(
                     checked = model.allowSchengenCrossings.value,
                     onCheckedChange = {
-                        model.allowSchengenCrossings.value = it
-                        model.invalidateRoute()
+                        model.requestRouteChange {
+                            model.allowSchengenCrossings.value = it
+                            model.invalidateRoute()
+                        }
                     },
                     enabled = !isLoading
                 )
@@ -578,8 +597,10 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                 Checkbox(
                     checked = allowGravel,
                     onCheckedChange = {
-                        allowGravel = it
-                        model.invalidateRoute()
+                        model.requestRouteChange {
+                            allowGravel = it
+                            model.invalidateRoute()
+                        }
                     },
                     enabled = !isLoading
                 )
@@ -623,128 +644,130 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
         ) {
             Button(
                 onClick = {
-                    scope.launch {
-                        model.startSearch.clear()
-                        model.endSearch.clear()
-                        model.clearViaSearches()
-                        val includeRoadbook = model.generateRoadbook.value
-                        isLoading = true
-                        isError = false
-                        statusMessage = null
-                        model.routingErrorDetails.value = null
-                        currentCandidate = null
-                        liveProgressText = "Rozpoczynanie trasowania..."
-                        var requestDetails = "Start: $startCoordText; meta: $endCoordText; szuter: $allowGravel"
-
-                        runCatching {
-                            // 1. Rozstrzyganie punktu Start
-                            var activeStart = startPoint
-                            if (activeStart == null) {
-                                if (startQuery.isNotBlank() && !startQuery.startsWith("Punkt z mapy")) {
-                                    activeStart = GeocoderHelper.findAddress(applicationContext, startQuery).firstOrNull()?.point
-                                        ?: throw IllegalArgumentException("Nie znaleziono miejsca: $startQuery. Wybierz wynik lub wskaż punkt na mapie.")
-                                }
-                            }
-                            val finalStart = activeStart ?: parseGeoPoint(startCoordText)
-                            startPoint = finalStart
-
-                            // 2. Rozstrzyganie punktu Meta
-                            var activeEnd = endPoint
-                            if (!model.loopMode.value && activeEnd == null) {
-                                if (endQuery.isNotBlank() && !endQuery.startsWith("Punkt z mapy")) {
-                                    activeEnd = GeocoderHelper.findAddress(applicationContext, endQuery).firstOrNull()?.point
-                                        ?: throw IllegalArgumentException("Nie znaleziono miejsca: $endQuery. Wybierz wynik lub wskaż punkt na mapie.")
-                                }
-                            }
-                            val finalEnd = if (model.loopMode.value) finalStart else activeEnd ?: parseGeoPoint(endCoordText)
-                            if (!model.loopMode.value) endPoint = finalEnd
-                            val vias = if (model.loopMode.value) emptyList() else model.viaPoints.value.mapIndexed { index, via ->
-                                requireNotNull(via.point) { "Ustaw Via ${index + 1}: wybierz wynik wyszukiwania lub punkt na mapie." }
-                            }
-
-                            val loopPlan = if (model.loopMode.value) LoopRoutePlanner.plan(finalStart,
-                                model.loopDistance.value.trim().replace(',', '.').toDoubleOrNull()
-                                    ?: throw IllegalArgumentException("Wpisz długość pętli w kilometrach."), model.loopBearing.value) else null
-
-                            val prefs = RoutePreferences(avoidHighways = true, allowGravel = allowGravel, profile = "motorcycle",
-                                allowSchengenCrossings = model.allowSchengenCrossings.value)
-                            requestDetails = "Start: ${finalStart.latitude}, ${finalStart.longitude}; " +
-                                "via: $vias; meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}; Schengen: ${prefs.allowSchengenCrossings}" +
-                                (loopPlan?.let { "; pętla: ${it.targetKm} km; kierunek: ${it.bearing}°" } ?: "")
-
-                            val staged = model.stagedRouting.value && vias.isNotEmpty() && loopPlan == null
-                            requestDetails += "; etapami: $staged"
-                            val candidate = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
-                                RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
-                                    offlinePacks = if (model.useOfflineRoads.value && staged) model.offlinePacks.value.map { it.file }
-                                    else if (model.useOfflineRoads.value) pl.example.gpxgenerator.offline.packs.RoadPackReader.selectFilesForBounds(
-                                        model.offlinePacks.value, loopPlan?.bounds ?: pl.example.gpxgenerator.network.RoadBounds.around(listOf(finalStart) + vias + finalEnd)) else null,
-                                    viaPoints = vias, loopPlan = loopPlan, generateRoadbook = includeRoadbook, staged = staged,
-                                    confirmResourceWarning = { assessment ->
-                                        when (kotlinx.coroutines.runBlocking { model.confirmResourceUsage(assessment, model.generateRoadbook.value) }) {
-                                            RouteResourceChoice.GENERATE_GPX -> true
-                                            RouteResourceChoice.STAGES -> false
-                                            RouteResourceChoice.CANCEL -> throw kotlinx.coroutines.CancellationException("Anulowano wyznaczanie trasy.")
-                                        }
-                                    }
-                                ) { progressMsg ->
-                                    scope.launch(Dispatchers.Main) {
-                                        liveProgressText = progressMsg
-                                    }
-                                }
-                            }
-
-                            startPoint = candidate.start
-                            startCoordText = String.format(Locale.US, "%.6f, %.6f", candidate.start.latitude, candidate.start.longitude)
-                            if (!model.loopMode.value) {
-                                endPoint = candidate.end
-                                endCoordText = String.format(Locale.US, "%.6f, %.6f", candidate.end.latitude, candidate.end.longitude)
-                                model.viaPoints.value = model.viaPoints.value.mapIndexed { index, input ->
-                                    input.copy(point = candidate.viaPoints[index], results = emptyList(),
-                                        isSearching = false, revision = input.revision + 1)
-                                }
-                            }
-                            currentCandidate = candidate
-                            if (candidate.roadbookSuppressed) model.generateRoadbook.value = false
-                            if (model.selectedTab.value == GeneratorTab.ROUTE) model.selectedTab.value = GeneratorTab.RESULT
+                    model.requestRouteChange {
+                        scope.launch {
+                            model.startSearch.clear()
+                            model.endSearch.clear()
+                            model.clearViaSearches()
+                            val includeRoadbook = model.generateRoadbook.value
+                            isLoading = true
                             isError = false
                             statusMessage = null
-                            val maxAdjustment = (listOf(candidate.startSnapDistanceKm, candidate.endSnapDistanceKm) + candidate.viaSnapDistancesKm).maxOrNull() ?: 0.0
-                            if (maxAdjustment > 0.2) statusMessage =
-                                "Pinezki dopasowano do połączonych dróg. Największe przesunięcie: %.0f m.".format(maxAdjustment * 1000)
-                            if (candidate.loopTargetKm != null) {
-                                val difference = (candidate.estimatedDistanceKm / candidate.loopTargetKm - 1) * 100
-                                statusMessage = listOfNotNull(statusMessage, "Pętla: cel %.1f km, różnica %+.0f%%. Powtarzane odcinki około %.0f%%.".format(
-                                    candidate.loopTargetKm, difference, (candidate.loopRepeatedFraction ?: 0.0) * 100)).joinToString("\n")
-                                if (kotlin.math.abs(difference) > 20) statusMessage = statusMessage +
-                                    "\nNie znaleziono wariantu bliskiego zadanej długości. Spróbuj innego kierunku lub dystansu."
-                            }
-                        }.onFailure { err ->
-                            if (err is kotlinx.coroutines.CancellationException) {
-                                isLoading = false
-                                throw err
-                            }
-                            if (err is pl.example.gpxgenerator.memory.RouteResourcesException) {
-                                if (err.assessment.level == pl.example.gpxgenerator.memory.RouteResourceLevel.WARNING) {
-                                    model.useStagedRouting()
-                                    return@onFailure
-                                }
-                                model.resourceLimit.value = err
-                            }
-                            if (err is pl.example.gpxgenerator.offline.packs.MissingRoadPackCoverage) {
-                                model.showRoutePackSuggestion.value = true
-                                model.selectedTab.value = GeneratorTab.MAPS
-                            }
-                            isError = true
+                            model.routingErrorDetails.value = null
                             currentCandidate = null
-                            val message = err.message?.trim().orEmpty()
-                            val summary = message.lineSequence().first().ifBlank { "Nie udało się wyznaczyć trasy." }
-                            statusMessage = summary
-                            model.routingErrorDetails.value = summary to
-                                listOf(err.javaClass.simpleName, message.substringAfter('\n', ""), requestDetails)
-                                    .filter { it.isNotBlank() }.joinToString("\n")
+                            liveProgressText = "Rozpoczynanie trasowania..."
+                            var requestDetails = "Start: $startCoordText; meta: $endCoordText; szuter: $allowGravel"
+
+                            runCatching {
+                                // 1. Rozstrzyganie punktu Start
+                                var activeStart = startPoint
+                                if (activeStart == null) {
+                                    if (startQuery.isNotBlank() && !startQuery.startsWith("Punkt z mapy")) {
+                                        activeStart = GeocoderHelper.findAddress(applicationContext, startQuery).firstOrNull()?.point
+                                            ?: throw IllegalArgumentException("Nie znaleziono miejsca: $startQuery. Wybierz wynik lub wskaż punkt na mapie.")
+                                    }
+                                }
+                                val finalStart = activeStart ?: parseGeoPoint(startCoordText)
+                                startPoint = finalStart
+
+                                // 2. Rozstrzyganie punktu Meta
+                                var activeEnd = endPoint
+                                if (!model.loopMode.value && activeEnd == null) {
+                                    if (endQuery.isNotBlank() && !endQuery.startsWith("Punkt z mapy")) {
+                                        activeEnd = GeocoderHelper.findAddress(applicationContext, endQuery).firstOrNull()?.point
+                                            ?: throw IllegalArgumentException("Nie znaleziono miejsca: $endQuery. Wybierz wynik lub wskaż punkt na mapie.")
+                                    }
+                                }
+                                val finalEnd = if (model.loopMode.value) finalStart else activeEnd ?: parseGeoPoint(endCoordText)
+                                if (!model.loopMode.value) endPoint = finalEnd
+                                val vias = if (model.loopMode.value) emptyList() else model.viaPoints.value.mapIndexed { index, via ->
+                                    requireNotNull(via.point) { "Ustaw Via ${index + 1}: wybierz wynik wyszukiwania lub punkt na mapie." }
+                                }
+
+                                val loopPlan = if (model.loopMode.value) LoopRoutePlanner.plan(finalStart,
+                                    model.loopDistance.value.trim().replace(',', '.').toDoubleOrNull()
+                                        ?: throw IllegalArgumentException("Wpisz długość pętli w kilometrach."), model.loopBearing.value) else null
+
+                                val prefs = RoutePreferences(avoidHighways = true, allowGravel = allowGravel, profile = "motorcycle",
+                                    allowSchengenCrossings = model.allowSchengenCrossings.value)
+                                requestDetails = "Start: ${finalStart.latitude}, ${finalStart.longitude}; " +
+                                    "via: $vias; meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}; Schengen: ${prefs.allowSchengenCrossings}" +
+                                    (loopPlan?.let { "; pętla: ${it.targetKm} km; kierunek: ${it.bearing}°" } ?: "")
+
+                                val staged = model.stagedRouting.value && vias.isNotEmpty() && loopPlan == null
+                                requestDetails += "; etapami: $staged"
+                                val candidate = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
+                                    RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
+                                        offlinePacks = if (model.useOfflineRoads.value && staged) model.offlinePacks.value.map { it.file }
+                                        else if (model.useOfflineRoads.value) pl.example.gpxgenerator.offline.packs.RoadPackReader.selectFilesForBounds(
+                                            model.offlinePacks.value, loopPlan?.bounds ?: pl.example.gpxgenerator.network.RoadBounds.around(listOf(finalStart) + vias + finalEnd)) else null,
+                                        viaPoints = vias, loopPlan = loopPlan, generateRoadbook = includeRoadbook, staged = staged,
+                                        confirmResourceWarning = { assessment ->
+                                            when (kotlinx.coroutines.runBlocking { model.confirmResourceUsage(assessment, model.generateRoadbook.value) }) {
+                                                RouteResourceChoice.GENERATE_GPX -> true
+                                                RouteResourceChoice.STAGES -> false
+                                                RouteResourceChoice.CANCEL -> throw kotlinx.coroutines.CancellationException("Anulowano wyznaczanie trasy.")
+                                            }
+                                        }
+                                    ) { progressMsg ->
+                                        scope.launch(Dispatchers.Main) {
+                                            liveProgressText = progressMsg
+                                        }
+                                    }
+                                }
+
+                                startPoint = candidate.start
+                                startCoordText = String.format(Locale.US, "%.6f, %.6f", candidate.start.latitude, candidate.start.longitude)
+                                if (!model.loopMode.value) {
+                                    endPoint = candidate.end
+                                    endCoordText = String.format(Locale.US, "%.6f, %.6f", candidate.end.latitude, candidate.end.longitude)
+                                    model.viaPoints.value = model.viaPoints.value.mapIndexed { index, input ->
+                                        input.copy(point = candidate.viaPoints[index], results = emptyList(),
+                                            isSearching = false, revision = input.revision + 1)
+                                    }
+                                }
+                                currentCandidate = candidate
+                                if (candidate.roadbookSuppressed) model.generateRoadbook.value = false
+                                if (model.selectedTab.value == GeneratorTab.ROUTE) model.selectedTab.value = GeneratorTab.RESULT
+                                isError = false
+                                statusMessage = null
+                                val maxAdjustment = (listOf(candidate.startSnapDistanceKm, candidate.endSnapDistanceKm) + candidate.viaSnapDistancesKm).maxOrNull() ?: 0.0
+                                if (maxAdjustment > 0.2) statusMessage =
+                                    "Pinezki dopasowano do połączonych dróg. Największe przesunięcie: %.0f m.".format(maxAdjustment * 1000)
+                                if (candidate.loopTargetKm != null) {
+                                    val difference = (candidate.estimatedDistanceKm / candidate.loopTargetKm - 1) * 100
+                                    statusMessage = listOfNotNull(statusMessage, "Pętla: cel %.1f km, różnica %+.0f%%. Powtarzane odcinki około %.0f%%.".format(
+                                        candidate.loopTargetKm, difference, (candidate.loopRepeatedFraction ?: 0.0) * 100)).joinToString("\n")
+                                    if (kotlin.math.abs(difference) > 20) statusMessage = statusMessage +
+                                        "\nNie znaleziono wariantu bliskiego zadanej długości. Spróbuj innego kierunku lub dystansu."
+                                }
+                            }.onFailure { err ->
+                                if (err is kotlinx.coroutines.CancellationException) {
+                                    isLoading = false
+                                    throw err
+                                }
+                                if (err is pl.example.gpxgenerator.memory.RouteResourcesException) {
+                                    if (err.assessment.level == pl.example.gpxgenerator.memory.RouteResourceLevel.WARNING) {
+                                        model.useStagedRouting()
+                                        return@onFailure
+                                    }
+                                    model.resourceLimit.value = err
+                                }
+                                if (err is pl.example.gpxgenerator.offline.packs.MissingRoadPackCoverage) {
+                                    model.showRoutePackSuggestion.value = true
+                                    model.selectedTab.value = GeneratorTab.MAPS
+                                }
+                                isError = true
+                                currentCandidate = null
+                                val message = err.message?.trim().orEmpty()
+                                val summary = message.lineSequence().first().ifBlank { "Nie udało się wyznaczyć trasy." }
+                                statusMessage = summary
+                                model.routingErrorDetails.value = summary to
+                                    listOf(err.javaClass.simpleName, message.substringAfter('\n', ""), requestDetails)
+                                        .filter { it.isNotBlank() }.joinToString("\n")
+                            }
+                            isLoading = false
                         }
-                        isLoading = false
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -756,21 +779,23 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
 
             OutlinedButton(
                 onClick = {
-                    model.startSearch.clear()
-                    model.endSearch.clear()
-                    startQuery = "Kraków"
-                    endQuery = "Żywiec"
-                    startPoint = GeoPoint(49.9961, 20.0358)
-                    endPoint = GeoPoint(49.6892, 19.2058)
-                    startCoordText = "49.9961, 20.0358"
-                    endCoordText = "49.6892, 19.2058"
-                    allowGravel = false
-                    model.allowSchengenCrossings.value = false
-                    model.clearViaPoints()
-                    model.loopMode.value = false
-                    mapSelectionMode = MapSelectionMode.SET_START
-                    model.invalidateRoute()
-                    Toast.makeText(context, "Zresetowano punkty i trasę. Cache zachowany.", Toast.LENGTH_SHORT).show()
+                    model.requestRouteChange {
+                        model.startSearch.clear()
+                        model.endSearch.clear()
+                        startQuery = "Kraków"
+                        endQuery = "Żywiec"
+                        startPoint = GeoPoint(49.9961, 20.0358)
+                        endPoint = GeoPoint(49.6892, 19.2058)
+                        startCoordText = "49.9961, 20.0358"
+                        endCoordText = "49.6892, 19.2058"
+                        allowGravel = false
+                        model.allowSchengenCrossings.value = false
+                        model.clearViaPoints()
+                        model.loopMode.value = false
+                        mapSelectionMode = MapSelectionMode.SET_START
+                        model.invalidateRoute()
+                        Toast.makeText(context, "Zresetowano punkty i trasę. Cache zachowany.", Toast.LENGTH_SHORT).show()
+                    }
                 },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isClearingCache

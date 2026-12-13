@@ -65,6 +65,7 @@ def build_release(args):
     print(f"Snapshot {plan['snapshot']}, {len(plan['sources'])} PBFs, {plan['sourceBytes']:,} input bytes.", flush=True)
     regions = json.loads(args.grid.read_bytes())['regions']
     finish_release(args.output, args.release, args.sources, args.work, plan, regions, args.download_missing)
+    return target
 
 
 def finish_release(output, release, sources, work, plan, regions, download_missing):
@@ -81,13 +82,20 @@ def finish_release(output, release, sources, work, plan, regions, download_missi
     print(f'Ready: {target.resolve()}', flush=True)
 
 
-def update_release(args):
+def release_id(snapshot, revision=1):
     from datetime import datetime
+    if not 1 <= revision <= 99:
+        raise ValueError('Revision must be between 1 and 99')
+    date = datetime.strptime(snapshot, '%Y-%m-%dT%H:%M:%SZ').date().isoformat()
+    return f'pl-{date}-r{revision:02d}'
+
+
+def update_release(args):
     from latest_geofabrik import latest_plan
 
     plan, regions = latest_plan(ROOT/'app/src/main/assets/borders')
-    date = datetime.strptime(plan['snapshot'], '%Y-%m-%dT%H:%M:%SZ').date().isoformat()
-    release = f'pl-{date}'
+    release = release_id(plan['snapshot'], getattr(args, 'revision', 1))
+    date = plan['snapshot'][:10]
     print(f"OSM roads: {plan['snapshot']}. App boundaries: {plan['borderSnapshot']}. "
           f"{len(plan['sources'])} PBFs, {plan['sourceBytes']:,} bytes in a full download.", flush=True)
     if args.check_only:
@@ -96,9 +104,10 @@ def update_release(args):
     if target.exists() or target.is_symlink():
         verify_bundle(target, release, plan['sources'])
         print(f'Local release already exists: {target.resolve()}', flush=True)
-        return
+        return target
     cache = PRODUCTION / 'updates' / date
     finish_release(args.output, release, cache/'sources', cache/'work', plan, regions, True)
+    return target
 
 
 def main():
@@ -116,18 +125,38 @@ def main():
                        help='Parent directory for finished bundles')
     build.add_argument('--download-missing', action='store_true', help='Allow downloading missing PBFs from the reviewed plan')
     update = commands.add_parser('update', help='Build the latest common Geofabrik snapshot from the internet')
+    update.add_argument('--revision', type=int, default=1, help='Rebuild revision for the same OSM snapshot (1–99)')
     update.add_argument('--check-only', action='store_true', help='Check dates, size and coverage using metadata only')
     update.add_argument('--output', type=Path, default=ROOT/'paczki-testowe/wydania-lokalne')
+    update.add_argument('--publish', action='store_true', help='Publish verified output to R2; credentials stay on this computer')
+    build.add_argument('--publish', action='store_true', help='Publish verified output to R2')
+    publish = commands.add_parser('publish', help='Validate and publish an existing bundle without rebuilding')
+    publish.add_argument('bundle', type=Path)
+    publish.add_argument('--dry-run', action='store_true', help='Validate and list publication; no credentials or R2 calls')
     verify = commands.add_parser('verify', help='Check a finished bundle without rebuilding or accessing PBFs')
     verify.add_argument('bundle', type=Path, help='Directory containing catalog/ and releases/')
     args = parser.parse_args()
     try:
+        if args.command == 'update' and args.check_only and args.publish:
+            raise ValueError('--check-only cannot be combined with --publish')
+        publisher = None
+        if (args.command == 'publish' and not args.dry_run) or getattr(args, 'publish', False):
+            # Fail configuration before a potentially large source download/build.
+            from publish_r2 import configured_publisher
+            publisher = configured_publisher()
         if args.command == 'build':
-            build_release(args)
+            bundle = build_release(args)
         elif args.command == 'update':
-            update_release(args)
+            bundle = update_release(args)
         else:
             verify_bundle(args.bundle)
+            bundle = args.bundle
+        if publisher is not None:
+            publisher(bundle)
+        elif args.command == 'publish':
+            from publish_r2 import local_bundle
+            _, catalog = local_bundle(bundle)
+            print(f'DRY RUN: {len(catalog["packs"])} packs, archived catalog, then catalog/regions.json; no upload.')
     except (OSError, ValueError, KeyError, TypeError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f'Release failed: {error}\n')
 

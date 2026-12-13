@@ -26,7 +26,7 @@ class RoadPackDownloadClient(
 
     fun catalog(checkpoint: () -> Unit = {}): RoadPackCatalog {
         checkpoint()
-        val call = http.newCall(Request.Builder().url("${baseUrl.trimEnd('/')}/catalog/regions.json").build())
+        val call = http.newCall(Request.Builder().url("${baseUrl.trimEnd('/')}/catalog/regions.json").header("Cache-Control", "no-cache").build())
         activeCall = call
         try {
             call.execute().use { response ->

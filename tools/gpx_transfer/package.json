@@ -1,0 +1,6 @@
+{
+  "name": "gpx-generator-transfers",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" }
+}

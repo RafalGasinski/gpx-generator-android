@@ -136,7 +136,12 @@ fun OsmMapView(
                         override fun onMarkerDragStart(marker: Marker?) {}
                         override fun onMarkerDragEnd(marker: Marker?) {
                             if (markerEditable) marker?.position?.let {
-                                changed(GeoPoint(it.latitude, it.longitude))
+                                val proposed = GeoPoint(it.latitude, it.longitude)
+                                // The model may require confirmation. Keep the existing pin until
+                                // it accepts the edit; cancellation must not leave a moved marker.
+                                marker.position = OsmGeoPoint(point.latitude, point.longitude)
+                                map.invalidate()
+                                changed(proposed)
                                 onMarkerSelected(mode, id)
                             }
                         }

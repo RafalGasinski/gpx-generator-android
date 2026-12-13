@@ -65,8 +65,9 @@ fun ViaPointsEditor(model: GeneratorViewModel) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((staged, title) in listOf(false to "Całość", true to "Etapami")) {
                     OutlinedButton(onClick = {
-                        model.stagedRouting.value = staged
-                        model.invalidateRoute()
+                        if (model.stagedRouting.value != staged) model.requestRouteChange {
+                            model.stagedRouting.value = staged
+                        }
                     }, enabled = enabled, modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.outlinedButtonColors(containerColor =
                             if (model.stagedRouting.value == staged) MaterialTheme.colorScheme.primaryContainer
@@ -87,6 +88,7 @@ fun ViaPointsEditor(model: GeneratorViewModel) {
                         AddressSearchField(
                             label = "Via ${index + 1} · adres lub miejsce",
                             query = via.query, enabled = enabled, search = model.viaSearch(via.id), scope = scope,
+                            requestChange = model::requestRouteChange,
                             onEdit = { model.editViaQuery(via.id, it) },
                             onSelect = { result ->
                                 model.setViaPoint(via.id, result.point, result.displayName)
@@ -102,8 +104,10 @@ fun ViaPointsEditor(model: GeneratorViewModel) {
                                 }
                                 if (coords == null) false
                                 else {
-                                    model.setViaPoint(via.id, coords, via.query)
-                                    model.selectVia(via.id)
+                                    model.requestRouteChange {
+                                        model.setViaPoint(via.id, coords, via.query)
+                                        model.selectVia(via.id)
+                                    }
                                     true
                                 }
                             })
@@ -112,17 +116,17 @@ fun ViaPointsEditor(model: GeneratorViewModel) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = { model.selectVia(via.id) }, enabled = enabled) { Text("Na mapie") }
                             Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { model.moveVia(via.id, -1) }, enabled = enabled && index > 0,
+                            IconButton(onClick = { model.requestRouteChange { model.moveVia(via.id, -1) } }, enabled = enabled && index > 0,
                                 modifier = Modifier.semantics { contentDescription = "Przesuń Via ${index + 1} wcześniej" }) { Text("↑") }
-                            IconButton(onClick = { model.moveVia(via.id, 1) }, enabled = enabled && index < model.viaPoints.value.lastIndex,
+                            IconButton(onClick = { model.requestRouteChange { model.moveVia(via.id, 1) } }, enabled = enabled && index < model.viaPoints.value.lastIndex,
                                 modifier = Modifier.semantics { contentDescription = "Przesuń Via ${index + 1} później" }) { Text("↓") }
-                            TextButton(onClick = { model.removeVia(via.id) }, enabled = enabled) { Text("Usuń") }
+                            TextButton(onClick = { model.requestRouteChange { model.removeVia(via.id) } }, enabled = enabled) { Text("Usuń") }
                         }
                     }
                 }
             }
         }
-        OutlinedButton(onClick = { model.addVia() },
+        OutlinedButton(onClick = { model.requestRouteChange { model.addVia() } },
             enabled = enabled && model.viaPoints.value.size < ViaRoutePlanner.MAX_VIA_POINTS,
             modifier = Modifier.fillMaxWidth()) {
             Text("Dodaj punkt via (${model.viaPoints.value.size}/${ViaRoutePlanner.MAX_VIA_POINTS})")

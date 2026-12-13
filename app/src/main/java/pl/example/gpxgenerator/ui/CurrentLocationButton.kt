@@ -21,7 +21,9 @@ internal fun CurrentLocationButton(model: GeneratorViewModel) {
     fun locate() {
         val precise = granted(ACCESS_FINE_LOCATION)
         if (precise || granted(ACCESS_COARSE_LOCATION)) {
-            model.locateStart(precise) { currentLocation(app, precise) }
+            model.requestRouteChange {
+                model.locateStart(precise) { currentLocation(app, precise) }
+            }
         } else {
             model.startLocationHint.value = "Aby użyć swojej pozycji, zezwól na lokalizację w ustawieniach aplikacji lub wybierz start na mapie."
         }

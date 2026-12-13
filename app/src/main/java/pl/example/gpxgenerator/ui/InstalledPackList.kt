@@ -20,6 +20,8 @@ private fun Context.packRegionPrefs() = getSharedPreferences("installed_map_regi
 internal fun saveCatalogRegions(context: Context, catalog: RoadPackCatalog) {
     val edit = context.packRegionPrefs().edit()
     for ((id, regions) in catalog.regionNamesByPack()) edit.putStringSet(id, regions.toSet())
+    edit.putStringSet("catalog-region-names", catalog.regions.map { it.name }.toSet())
+    for (region in catalog.regions) edit.putStringSet("region:${region.name}", region.packIds.toSet())
     edit.apply()
 }
 
@@ -39,7 +41,13 @@ internal fun InstalledPackList(installed: List<RoadPackInfo>, catalog: RoadPackC
                 prefs.getStringSet(id, null)?.let { regions[id] = it.toList() }
             }
             catalog?.let { regions.putAll(it.regionNamesByPack()) }
-            installedPackAreas(installed, regions, index?.townsForMapLabels().orEmpty(), index?.packDisplayRegions().orEmpty())
+            val cachedSelections = prefs.getStringSet("catalog-region-names", null)?.associateWith {
+                prefs.getStringSet("region:$it", emptySet()).orEmpty()
+            }
+            val complete = catalog?.completeRegionNames(installed)
+                ?: cachedSelections?.let { completeRegionNames(it, installed) }
+            installedPackAreas(installed, regions, index?.townsForMapLabels().orEmpty(),
+                index?.packDisplayRegions().orEmpty(), complete)
         }
     }
     val sections = groups
@@ -47,6 +55,8 @@ internal fun InstalledPackList(installed: List<RoadPackInfo>, catalog: RoadPackC
         Text("Odczytywanie regionów…", style = MaterialTheme.typography.bodySmall)
         return
     }
+    if (catalog != null) Text("Pliki wspólne i marginesy są przypisane do kompletnych regionów. " +
+        "Dane spoza tych regionów znajdziesz w pozostałych mapach.", style = MaterialTheme.typography.bodySmall)
     for ((region, rows) in sections) {
         val open = expanded == region
         OutlinedButton(onClick = { expanded = if (open) null else region }, modifier = Modifier.fillMaxWidth()) {

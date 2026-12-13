@@ -14,14 +14,13 @@ fun LoopRouteEditor(model: GeneratorViewModel) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = !model.loopMode.value, enabled = enabled, label = { Text("Start → Meta") },
-                    onClick = { model.loopMode.value = false; model.currentCandidate.value = null; model.statusMessage.value = null })
+                    onClick = { model.requestLoopMode(false) })
                 FilterChip(selected = model.loopMode.value, enabled = enabled, label = { Text("Pętla") },
-                    onClick = { model.endSearch.clear(); model.loopMode.value = true; model.mapSelectionMode.value = MapSelectionMode.SET_START
-                        model.currentCandidate.value = null; model.statusMessage.value = null })
+                    onClick = { model.requestLoopMode(true) })
             }
             if (model.loopMode.value) {
                 OutlinedTextField(value = model.loopDistance.value, enabled = enabled, singleLine = true,
-                    onValueChange = { model.loopDistance.value = it; model.currentCandidate.value = null; model.statusMessage.value = null },
+                    onValueChange = { value -> model.requestRouteChange { model.loopDistance.value = value } },
                     label = { Text("Docelowa długość (10–200 km)") }, modifier = Modifier.fillMaxWidth())
                 Text("Kierunek wycieczki")
                 val directions = listOf("N" to 0.0, "NE" to 45.0, "E" to 90.0, "SE" to 135.0,
@@ -31,7 +30,7 @@ fun LoopRouteEditor(model: GeneratorViewModel) {
                         row.forEach { (label, bearing) ->
                             FilterChip(selected = model.loopBearing.value == bearing, enabled = enabled,
                                 modifier = Modifier.weight(1f), label = { Text(label) }, onClick = {
-                                    model.loopBearing.value = bearing; model.currentCandidate.value = null; model.statusMessage.value = null
+                                    if (model.loopBearing.value != bearing) model.requestRouteChange { model.loopBearing.value = bearing }
                                 })
                         }
                     }

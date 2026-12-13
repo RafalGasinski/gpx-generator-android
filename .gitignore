@@ -45,6 +45,12 @@ intellij.xml
 __pycache__/
 *.osm.pbf
 .venv-road-packs/
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+.wrangler/
 
 # Production data build runtime status/logs
 paczki-testowe/generowanie-polski.json

@@ -1,5 +1,8 @@
 # GPX Generator Android — starter
 
+Aktualny opis aplikacji, architektury i zasad dalszej pracy znajdziesz w
+[AGENTS.md](AGENTS.md). Poniższy opis dotyczy pierwotnego etapu projektu.
+
 Szkielet osobnej aplikacji Android do generowania punktów kontrolnych i przekazywania trasy do OsmAnd.
 
 ## Ważne ograniczenie API

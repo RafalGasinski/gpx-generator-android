@@ -15,6 +15,9 @@ import kotlinx.coroutines.withContext
 import pl.example.gpxgenerator.gpx.GpxExporter
 import pl.example.gpxgenerator.routing.WebGpxTarget
 import pl.example.gpxgenerator.routing.BrowserGpxTransfer
+import pl.example.gpxgenerator.routing.GpxTransferConnection
+import pl.example.gpxgenerator.routing.RemoteGpxTransfer
+import pl.example.gpxgenerator.routing.UploadedGpx
 import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.location.AddressSearch
 import pl.example.gpxgenerator.location.SearchResultAddress
@@ -24,6 +27,8 @@ import pl.example.gpxgenerator.offline.packs.RoadPackInfo
 import pl.example.gpxgenerator.generator.ViaRoutePlanner
 
 enum class RouteResourceChoice { GENERATE_GPX, STAGES, CANCEL }
+
+internal class PendingRouteChange(val message: String, val candidate: RouteCandidate, val action: () -> Unit)
 
 data class RouteResourceConfirmation(
     val assessment: RouteResourceAssessment,
@@ -83,6 +88,7 @@ class GeneratorViewModel : ViewModel() {
     val showAdvancedCoords = mutableStateOf(false)
     val mapSelectionMode = mutableStateOf(MapSelectionMode.SET_START)
     val loopMode = mutableStateOf(false)
+    internal val pendingRouteChange = mutableStateOf<PendingRouteChange?>(null)
     val loopDistance = mutableStateOf("100")
     val loopBearing = mutableStateOf(180.0)
     val allowGravel = mutableStateOf(false)
@@ -105,6 +111,8 @@ class GeneratorViewModel : ViewModel() {
     val currentCandidate = mutableStateOf<RouteCandidate?>(null)
     val isExportingWeb = mutableStateOf(false)
     private var browserTransfer: Job? = null
+    internal val uploadedGpx = mutableStateOf<UploadedGpx?>(null)
+    private var uploadedGpxConnection: GpxTransferConnection? = null
     var pendingWebExport: pl.example.gpxgenerator.routing.WebExportRequest? = null
     val statusMessage = mutableStateOf<String?>(null)
     val isError = mutableStateOf(false)
@@ -115,6 +123,10 @@ class GeneratorViewModel : ViewModel() {
     val isLoadingCatalog = mutableStateOf(false)
     val showRoutePackSuggestion = mutableStateOf(false)
     val catalogError = mutableStateOf<String?>(null)
+    val installedRoadRelease = mutableStateOf<String?>(null)
+    val hasRoadPackUpdates = mutableStateOf(false)
+    val roadCatalogChecked = mutableStateOf(false)
+    val roadCatalogGeneration = mutableStateOf(0)
     val installedCatalogPacks = mutableStateOf<Set<String>>(emptySet())
     val regionDownloadFraction = mutableStateOf<Float?>(null)
     var cancelRegionDownload: (() -> Unit)? = null
@@ -127,7 +139,10 @@ class GeneratorViewModel : ViewModel() {
     private var nextViaId = 1L
 
     fun cancelBrowserTransfer() {
-        browserTransfer?.cancel()
+        val previous = browserTransfer
+        browserTransfer = null
+        previous?.cancel()
+        if (previous != null) isExportingWeb.value = false
     }
 
     internal fun openWebGpx(target: WebGpxTarget, candidate: RouteCandidate, openEditor: (String) -> Unit) {
@@ -154,6 +169,73 @@ class GeneratorViewModel : ViewModel() {
                 if (e is CancellationException) throw e
                 isError.value = true
                 statusMessage.value = "Nie udało się przekazać GPX do ${target.label}. Możesz wybrać ręczny import. ${e.message.orEmpty()}"
+            }
+        }
+    }
+
+    internal fun openMapyViaCloud(candidate: RouteCandidate, connection: GpxTransferConnection,
+                                  openEditor: (String) -> Unit) {
+        if (isExportingWeb.value) return
+        cancelBrowserTransfer()
+        isExportingWeb.value = true
+        browserTransfer = viewModelScope.launch {
+            var transferred: UploadedGpx? = null
+            var opened = false
+            val client = RemoteGpxTransfer()
+            try {
+                isError.value = false
+                statusMessage.value = "Wysyłanie GPX do tymczasowego schowka…"
+                val bytes = withContext(Dispatchers.Default) {
+                    GpxExporter.exportToGpxString(candidate).toByteArray(Charsets.UTF_8)
+                }
+                val transfer = client.upload(connection, bytes)
+                transferred = transfer
+                uploadedGpx.value = transfer
+                uploadedGpxConnection = connection
+                openEditor(WebGpxTarget.MAPY.importUrl(transfer.url))
+                opened = true
+                statusMessage.value = "Otwarto Mapy.com. Zaloguj się i zaimportuj GPX. Link jest ważny około 10 minut."
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                isError.value = true
+                statusMessage.value = "Nie udało się przekazać GPX do Mapy.com. ${e.message.orEmpty()}"
+            } finally {
+                if (!opened && transferred != null) {
+                    val cleanup = transferred
+                    withContext(kotlinx.coroutines.NonCancellable) {
+                        kotlinx.coroutines.withTimeoutOrNull(5_000) {
+                            runCatching { client.remove(connection, cleanup) }
+                        }
+                    }
+                    if (uploadedGpx.value == cleanup) {
+                        uploadedGpx.value = null
+                        uploadedGpxConnection = null
+                    }
+                }
+                if (browserTransfer === kotlinx.coroutines.currentCoroutineContext()[Job]) isExportingWeb.value = false
+            }
+        }
+    }
+
+    internal fun removeUploadedGpx() {
+        val transfer = uploadedGpx.value ?: return
+        val connection = uploadedGpxConnection ?: return
+        if (isExportingWeb.value) return
+        cancelBrowserTransfer()
+        isExportingWeb.value = true
+        browserTransfer = viewModelScope.launch {
+            try {
+                RemoteGpxTransfer().remove(connection, transfer)
+                uploadedGpx.value = null
+                uploadedGpxConnection = null
+                isError.value = false
+                statusMessage.value = "Usunięto tymczasowy GPX. Link przestał działać."
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                isError.value = true
+                statusMessage.value = "Nie udało się usunąć GPX. Dostęp wygaśnie automatycznie."
+            } finally {
+                if (browserTransfer === kotlinx.coroutines.currentCoroutineContext()[Job]) isExportingWeb.value = false
             }
         }
     }
@@ -281,7 +363,49 @@ class GeneratorViewModel : ViewModel() {
         viaPoints.value = viaPoints.value.map { if (it.id == id) change(it) else it }
     }
 
+    fun requestLoopMode(value: Boolean) {
+        if (isLoading.value || value == loopMode.value) return
+        requestRouteChange(if (value) "Przełączenie na pętlę" else "Przełączenie na trasę start–meta") {
+            applyLoopMode(value)
+        }
+    }
+
+    fun requestRouteChange(action: () -> Unit) = requestRouteChange("Edycja trasy lub jej ustawień", action)
+
+    fun requestRouteChange(message: String, action: () -> Unit) {
+        if (isLoading.value) return
+        val candidate = currentCandidate.value
+        if (candidate == null) {
+            invalidateRoute()
+            action()
+        } else if (pendingRouteChange.value == null) {
+            pendingRouteChange.value = PendingRouteChange(message, candidate, action)
+        }
+    }
+
+    fun confirmRouteChange() {
+        val request = pendingRouteChange.value ?: return
+        pendingRouteChange.value = null
+        if (isLoading.value || currentCandidate.value !== request.candidate) return
+        invalidateRoute()
+        request.action()
+    }
+
+    fun cancelRouteChange() {
+        pendingRouteChange.value = null
+    }
+
+    private fun applyLoopMode(value: Boolean) {
+        startSearch.clear()
+        endSearch.clear()
+        clearViaSearches()
+        invalidateRoute()
+        loopMode.value = value
+        mapSelectionMode.value = MapSelectionMode.SET_START
+    }
+
     fun invalidateRoute() {
+        pendingRouteChange.value = null
         resourceConfirmation.value?.response?.complete(RouteResourceChoice.CANCEL)
         resourceLimit.value = null
         cancelStartLocation()

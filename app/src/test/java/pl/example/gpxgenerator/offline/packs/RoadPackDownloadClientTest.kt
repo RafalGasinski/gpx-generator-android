@@ -146,9 +146,57 @@ class RoadPackDownloadClientTest {
     @Test fun `catalog is bounded and downloaded without network`() {
         val pack = pack()
         val catalog = RoadPackCatalog(1,"test-001",listOf(pack),listOf(RoadRegion("test","Test",listOf("test"))))
-        val client = client(temp.newFolder()) { response(it,Gson().toJson(catalog).toByteArray()) }
+        val client = client(temp.newFolder()) {
+            assertEquals("no-cache", it.header("Cache-Control"))
+            response(it,Gson().toJson(catalog).toByteArray())
+        }
         assertEquals(catalog,client.catalog())
         val oversized = client(temp.newFolder()) { response(it,ByteArray(RoadPackCatalogCodec.MAX_BYTES+1)) }
         assertThrows(IOException::class.java) { oversized.catalog() }
     }
+    @Test fun newCatalogReplacesAnOldFormatAndChangedPackIdWithoutManualDeletion() {
+        val original = pack()
+        val source = temp.newFile().also { it.writeBytes(bytes()) }
+        val updated = temp.newFile()
+        java.util.zip.ZipFile(source).use { zip ->
+            java.util.zip.ZipOutputStream(updated.outputStream()).use { out ->
+                for (entry in zip.entries().asSequence()) {
+                    var data = zip.getInputStream(entry).use { it.readBytes() }
+                    if (entry.name == "manifest.json") {
+                        val meta = Gson().fromJson(data.decodeToString(), RoadPackManifest::class.java)
+                        data = Gson().toJson(meta.copy(version = 3, coverage = listOf(meta.bounds))).toByteArray()
+                    }
+                    out.putNextEntry(java.util.zip.ZipEntry(entry.name))
+                    out.write(data)
+                    out.closeEntry()
+                }
+            }
+        }
+        val next = original.copy(id = "fine", path = "releases/pl-2026-11-30-r01/fine.gpxroads",
+            sizeBytes = updated.length(), sha256 = sha256(updated), formatVersion = 3, coverage = listOf(original.bounds))
+        val catalog = RoadPackCatalog(1, "pl-2026-11-30-r01", listOf(next), listOf(RoadRegion("test", "Test", listOf(next.id))))
+        val storeDirectory = temp.newFolder()
+        val store = RoadPackStore(storeDirectory)
+        store.import(original.fileName, bytes().inputStream())
+        store.identifyRelease("pl-2026-12-01")
+        val client = client(temp.newFolder()) { request ->
+            when (request.url.encodedPath) {
+                "/catalog/regions.json" -> response(request, Gson().toJson(catalog).toByteArray())
+                "/" + next.path -> response(request, updated.readBytes())
+                else -> error("Unexpected URL")
+            }
+        }
+        val available = client.catalog()
+        assertTrue(available.hasUpdates(store.packs(), emptySet(), store.release()))
+        val targets = available.updatePacks(store.packs(), emptyList())
+        assertEquals(listOf(next), targets)
+        val incoming = targets.map { it to client.download(it) }
+        assertEquals(listOf(original.fileName), store.packs().map { it.file.name })
+        store.replaceAll(available.release, incoming)
+        assertEquals(available.release, store.release())
+        assertEquals(listOf(next.fileName), store.packs().map { it.file.name })
+        assertTrue(client.installed(next, storeDirectory))
+        assertFalse(available.hasUpdates(store.packs(), setOf(next.id), store.release()))
+    }
+
 }

@@ -41,4 +41,38 @@ class InstalledPackAreasTest {
         val old = pack.copy(file = File("beskidy.gpxroads"), name = "Beskidy")
         assertEquals("Beskidy", installedPackAreas(listOf(old), emptyMap(), emptyList()).getValue("Pozostałe mapy").single().label)
     }
+
+    @Test fun sharedMarginDoesNotIntroduceAnUninstalledProvinceHeading() {
+        val grouped = installedPackAreas(listOf(pack),
+            mapOf(pack.catalogId to listOf("Mazowieckie", "Podlaskie")), towns,
+            mapOf(pack.catalogId to "Podlaskie"), setOf("Mazowieckie"))
+        assertEquals(setOf("Mazowieckie"), grouped.keys)
+        assertEquals(listOf(pack), grouped.values.flatten().map { it.pack })
+    }
+
+    @Test fun partialRouteDownloadsAreSeparateFromCompleteRegions() {
+        val extra = pack.copy(file = File("download-extra.gpxroads"))
+        val grouped = installedPackAreas(listOf(pack, extra), mapOf(
+            pack.catalogId to listOf("Małopolskie"), extra.catalogId to listOf("Lubuskie")), towns,
+            mapOf(pack.catalogId to "Małopolskie", extra.catalogId to "Lubuskie"), setOf("Małopolskie"))
+        assertEquals(setOf("Małopolskie", "Pozostałe mapy"), grouped.keys)
+        assertEquals(listOf(extra), grouped.getValue("Pozostałe mapy").map { it.pack })
+    }
+
+    @Test fun onlyFullyInstalledRegionSelectionsCanBecomeHeadings() {
+        val catalog = RoadPackCatalog(1, "release", emptyList(), listOf(
+            RoadRegion("mazowieckie", "Mazowieckie", listOf(pack.catalogId)),
+            RoadRegion("podlaskie", "Podlaskie", listOf(pack.catalogId, "missing")),
+            RoadRegion("empty", "Pusty", emptyList())))
+        assertEquals(setOf("Mazowieckie"), catalog.completeRegionNames(listOf(pack)))
+        assertTrue(catalog.completeRegionNames(emptyList()).isEmpty())
+    }
+
+    @Test fun dominantProvinceStillWinsWhenBothSelectionsAreComplete() {
+        val grouped = installedPackAreas(listOf(pack),
+            mapOf(pack.catalogId to listOf("Pomorskie", "Warmińsko-mazurskie")), towns,
+            mapOf(pack.catalogId to "Warmińsko-mazurskie"), setOf("Pomorskie", "Warmińsko-mazurskie"))
+        assertEquals(setOf("Warmińsko-mazurskie"), grouped.keys)
+        assertEquals(1, grouped.values.flatten().size)
+    }
 }

@@ -77,25 +77,14 @@ fun WebExportActions(candidate: RouteCandidate, model: GeneratorViewModel) {
         }, enabled = !model.isExportingWeb.value, modifier = Modifier.fillMaxWidth()) {
             Text("Otwórz ślad w gpx.studio")
         }
-        Button(onClick = {
-            model.openWebGpx(WebGpxTarget.MAPY, candidate) { url -> WebNavHelper.openBrowser(app, url) }
-        }, enabled = !model.isExportingWeb.value, modifier = Modifier.fillMaxWidth()) {
-            Text("Otwórz ślad w Mapy.com (test)")
-        }
-        Button(onClick = { export(WebNavHelper.MAPY_WEB) }, enabled = !model.isExportingWeb.value,
-            modifier = Modifier.fillMaxWidth()) {
-            Text("Zapisz GPX i otwórz Mapy.com")
-        }
-        Text("Zapisz plik w Pobranych. W Mapy.com wybierz Narzędzia → Importuj GPX i wskaż zapisany plik.",
-            style = MaterialTheme.typography.bodySmall)
         Text("Ręczny import pliku", style = MaterialTheme.typography.titleSmall)
-        Text("Wybierz serwis i zapisz GPX, np. w Pobranych. W gpx.studio wybierz Plik → Otwórz.",
+        Text("Wybierz serwis i zapisz GPX, np. w Pobranych. Następnie zaimportuj plik na stronie; Mapy.com wymaga zalogowania.",
             style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (tool in tools) {
                 OutlinedButton(onClick = { export(tool) },enabled = !model.isExportingWeb.value) { Text(tool.displayName) }
             }
         }
-        if (model.isExportingWeb.value) Text("Zapisywanie GPX...",style = MaterialTheme.typography.bodySmall)
+        if (model.isExportingWeb.value) Text("Przygotowywanie GPX…",style = MaterialTheme.typography.bodySmall)
     }
 }

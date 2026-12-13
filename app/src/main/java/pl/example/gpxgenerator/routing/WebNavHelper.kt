@@ -16,6 +16,7 @@ object WebNavHelper {
 
     val WEB_TOOLS = listOf(
         WebToolInfo("gpx_studio", "gpx.studio", "${WebGpxTarget.STUDIO.origin}/app"),
+        MAPY_WEB,
         WebToolInfo("kurviger_web", "Kurviger Web", "https://kurviger.de"),
         WebToolInfo("tomtom_mydrive", "TomTom MyDrive", "https://mydrive.tomtom.com"),
         WebToolInfo("calimoto_web", "Calimoto Web", "https://calimoto.com"),

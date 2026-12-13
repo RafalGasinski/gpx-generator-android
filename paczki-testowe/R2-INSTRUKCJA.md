@@ -1,4 +1,98 @@
-# Wydanie testowe regionów — test-001
+# Publikacja paczek R2
+
+**Automatyczny upload działa.** 13 grudnia 2026 potwierdzono go na rzeczywistym
+R2: 2 małe paczki syntetyczne i 2 katalogi, pełne odczyty/hash oraz ponowienie
+publikacji bez zmiany produkcyjnego katalogu. Zestaw testowy pozostał pod
+`tests/r2-smoke-20261213T133352Z-1a801861/`; nie służy do realnego trasowania.
+
+## Standardowa ścieżka: skrypt zamiast ręcznego uploadu
+
+Z katalogu projektu, po instalacji zależności i uzupełnieniu głównego `.env`:
+
+```sh
+set -a
+source .env
+set +a
+.venv-road-packs/bin/python tools/road_packs/release_local.py update --publish
+```
+
+To pobranie świeżych danych, budowa, walidacja i upload w jednym przebiegu.
+Sam upload gotowego zestawu, bez budowania ponownie:
+
+```sh
+.venv-road-packs/bin/python tools/road_packs/release_local.py publish paczki-testowe/r2-production-upload
+```
+
+`publish --dry-run <folder>` (lub `<folder> --dry-run`) sprawdza lokalny zestaw
+bez kontaktu z R2. Pełna [krótka instrukcja wydawania](../tools/road_packs/INSTRUKCJA.md)
+opisuje zależności, klucze, wznowienie i test połączenia. `.env` nie jest automatycznie
+wczytywany przez `release_local.py`; nie umieszczaj kluczy w repozytorium lub APK.
+
+Skrypt publikuje paczki, archiwalny katalog wydania, a aktywny katalog na końcu.
+Sprawdza SHA lokalnie, przez S3 i publiczny adres; poprawne istniejące pliki
+wykorzystuje ponownie. Nie usuwa starych wydań i nie nadpisuje innych danych
+pod istniejącym ID. Automatyczny upload jest lokalnym poleceniem operatora;
+nie oznacza jeszcze harmonogramu CI ani automatycznego pobierania w aplikacji.
+
+## Przygotowane wydanie pl-2026-11-30-r01
+
+Dane OSM pochodzą z 30 listopada 2026. Rewizja `r01` zawiera poprawiony podział
+209 paczek współdzielonych przez 16 województw, łącznie 734 261 883 B.
+Pliki przygotowane do wysłania znajdują się w `paczki-testowe/r2-production-upload/`.
+
+Do publikacji użyj powyższego `publish paczki-testowe/r2-production-upload`.
+Przy ponowieniu już opublikowanego identycznego wydania skrypt zweryfikuje pliki
+i nie będzie wysyłał ich ponownie.
+
+W aplikacji zainstaluj aktualne `paczki-testowe/app-debug.apk`, otwórz
+**Mapy → Offline → Sprawdź aktualizacje map**. Jeśli katalog wskazuje inne wydanie,
+pojawi się możliwość aktualizacji pobranych map. Ponowna publikacja identycznego
+wydania nie powinna tworzyć pozornej aktualizacji.
+
+Docelowe klucze w R2 mają postać:
+
+```text
+releases/pl-2026-11-30-r01/<id-paczki>.gpxroads
+releases/pl-2026-11-30-r01/regions.json
+catalog/regions.json
+```
+
+Dwa pliki `regions.json` są celowe: ten w `releases/` jest niezmienną kopią
+katalogu danego wydania, a `catalog/regions.json` wskazuje bieżące wydanie i jest
+jedynym katalogiem pobieranym przez aplikację. Kopia pomaga w kontroli i rollbacku.
+
+Publiczny katalog pozostaje pod adresem
+[regions.json](https://pub-34b7de26cef34ecd9f42c7ec51c2f8a3.r2.dev/catalog/regions.json).
+Nazwa lokalnego folderu `r2-production-upload` służy do organizacji plików na komputerze.
+Publikator zachowuje klucze `releases/…` i `catalog/…`, bez nazwy lokalnego folderu.
+
+Nowa aplikacja dobiera odpowiedniki pobranego obszaru z aktualnego katalogu,
+również przy zmianie siatki paczek. Pobieranie i sprawdzanie poprzedzają wymianę
+całego aktywnego zestawu. Anulowanie przed zatwierdzeniem zachowuje stare mapy.
+Aktualizacja może wymagać dodatkowego miejsca na nowe pliki. Wznowienie korzysta
+ze zweryfikowanych części w cache, jeśli system ich nie usunął.
+
+Starsze wydanie `releases/pl-2026-12-01/` służy jako dotychczasowe wydanie i możliwość
+przywrócenia starszego katalogu. Zestaw roboczy `pl-2026-12-02` został uporządkowany
+pod nową nazwą; jego paczki zachowują te same bajty i sumy kontrolne.
+
+## Ręczny upload — wariant awaryjny
+
+1. Wyślij wszystkie pliki `releases/<wydanie>/*.gpxroads`.
+2. Wyślij katalog wydania jako `releases/<wydanie>/regions.json`.
+3. Dopiero po sprawdzeniu plików podmień aktywny `catalog/regions.json`.
+4. Dla aktywnego katalogu ustaw `Cache-Control: no-cache`, dla niezmiennych plików
+   `Cache-Control: public, max-age=31536000, immutable`.
+
+Zwykle wykonuje to automatycznie skrypt. Nie podmieniaj ręcznie zawartości
+opublikowanych paczek pod tym samym identyfikatorem; wybierz nową rewizję.
+
+# Archiwalna instrukcja test-001
+
+Poniższy opis dokumentuje dawny ręczny etap. Nie jest aktualną instrukcją wydania;
+dzisiejszy proces i udany test automatycznego uploadu opisano powyżej.
+
+## Wydanie testowe regionów — test-001
 
 Gotowe pliki są w katalogu `paczki-testowe/r2-upload`.
 To zawartość do wysłania do istniejącego bucketa R2, nie pliki już opublikowane.

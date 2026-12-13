@@ -1,5 +1,51 @@
 # Testy rdzenia
 
+## Potwierdzenie edycji gotowej trasy — 2026-12-13
+
+- Po wygenerowaniu trasy przełącz Start → Meta / Pętla w obu kierunkach:
+  wynik i formularz pozostają do potwierdzenia. Zachowaj trasę / Back / zamknięcie
+  dialogu anuluje zmianę; Kontynuuj usuwa podgląd i stosuje wybraną zmianę.
+- Tak samo sprawdź edycję start/meta/via, współrzędnych, kliknięcie i przeciągnięcie
+  pinezki, dodanie/usunięcie/kolejność via, Całość/Etapami, szuter, Schengen,
+  roadbook, długość/kierunek pętli, preset, reset i ponowne generowanie.
+  Po anulowaniu przeciągnięcia pinezka musi wrócić do poprzedniego miejsca.
+- Potwierdzenie jest wymagane też przy zmianie źródła i instalacji/usunięciu map,
+  jeśli ta operacja usuwa wynik. Usuń wszystkie mapy ma informację o wyniku
+  w swoim istniejącym potwierdzeniu, bez drugiego dialogu.
+- Bez wyniku edycja przebiega bez pytań. Po pierwszym potwierdzeniu dalsze
+  wpisywanie nie otwiera kolejnych ostrzeżeń. Wybranie już aktywnego trybu,
+  podgląd pinezki, zmiana zakładki i rozwijanie szczegółów zachowują wynik.
+- Testy GeneratorViewModelTest obejmują oba kierunki trybu, anulowanie bez mutacji,
+  jednokrotne wykonanie zmiany, dalszą edycję bez wyniku, brak ostrzeżenia przy
+  samym podglądzie, blokadę podczas obliczeń, odrzucenie starego potwierdzenia
+  po zmianie wyniku oraz odtworzenie ekranu z zachowanym ViewModel.
+  Interakcje Compose i pinezek wymagają weryfikacji na urządzeniu.
+
+## R2 publikacja i tymczasowy GPX — 2026-12-11
+
+Aktualizacja 2026-12-13: automatyczny transfer Mapy.com odłożono. Prototyp i jego
+testy pozostają, ale nie są podłączone do aktywnego UI. Aktualny scenariusz Mapy.com:
+wynik → Ręczny import pliku → Mapy.com → zapis GPX → otwarcie przeglądarki
+i ręczny import. Osobny przycisk transferu, kod testera i adres Workera nie są widoczne.
+Publikator paczek R2 pozostaje aktywny i przetestowany rzeczywistym małym uploadem.
+
+- `python3 -m unittest discover -s tools/road_packs -p test_publish_r2.py`:
+  11 izolowanych testów, bez R2 i kluczy. Sprawdzają kolejność publikacji,
+  wznowienie, kontrolę lokalnych/zdalnych bajtów, konflikty katalogu i dry-run.
+- `node --test tools/gpx_transfer/test/worker.test.mjs`: 7 testów pamięciowego
+  R2 i API, w tym zgodność tokenu wydanego przez skrypt Python z Workerem,
+  wygaśnięcie bez crona, właściciel DELETE, powtórne GET/HEAD i limity uploadu.
+- `RemoteGpxTransferTest` w zwykłym zestawie JVM: interceptor zamiast sieci,
+  walidacja HTTPS i docelowego hosta, błędy HTTP, rozmiary, usuwanie i anulowanie.
+- `release_local.py publish --dry-run paczki-testowe/r2-production-upload`
+  sprawdza istniejące paczki oraz routing przez Gradle, ale nie uruchamia klienta S3
+  ani nie ładuje poświadczeń. Kontrola 209 plików przeszła.
+- Wymagana weryfikacja po wdrożeniu: rzeczywisty upload do testowego R2,
+  publikacja katalogu na końcu, import Mapy.com w zalogowanej przeglądarce,
+  odczyt po logowaniu, niedostępność linku po 10 min i fizyczne sprzątanie cronem.
+  Tych działań nie wykonano lokalnymi testami. Konfiguracja w
+  [instrukcji Workera](../tools/gpx_transfer/README.md).
+
 Uruchomienie lokalnych testów JVM:
 
 ```sh
@@ -1458,3 +1504,21 @@ Zgłoszony na Nokii czarny prostokąt pojawiał się na wszystkich zakładkach i
 - Przy twardym odcięciu sprawdź brak przycisku kontynuacji generowania w całości. Zmniejsz etap, jeśli komunikat wskazuje jego numer. Sprawdź również za dużą pętlę.
 - Anuluj ostrzeżenie przyciskiem Wstecz i powtórz generowanie. Obróć telefon z otwartym dialogiem. Interfejs powinien wrócić do możliwości planowania lub zachować oczekiwanie na decyzję odpowiednio do działania.
 - Powtórz online i offline. Odczyt danych odbywa się przed kontrolą grafu; również przy dopuszczeniu trasy nadal możliwy jest OOM.
+
+## Aktualizacja wydania paczek R2
+
+1. Na nowym APK ze starymi mapami otwórz Mapy → Offline. Po publikacji nowego katalogu powinien pojawić się baner Dostępna aktualizacja map i aktualne wydanie. Powrót na ekran sprawdza katalog ponownie; ręczny przycisk wymusza też sprawdzenie lokalnych plików.
+2. Wybierz Zaktualizuj pobrane mapy i sprawdź zachowanie wcześniej pobranego obszaru przy zmianie siatki. Zestaw aktywny ma zmienić się po pobraniu i weryfikacji wszystkich wybranych plików.
+3. Anuluj pobieranie i ponów. Stare mapy mają działać po anulowaniu, a dostępne części cache służyć do wznowienia. Obrót ekranu podczas pobierania zachowuje zadanie ViewModel.
+4. Wybierz kolejny region przy dostępnej aktualizacji. Potwierdzenie ma uwzględniać rozmiar aktualizacji istniejących obszarów i nowych map.
+5. Odśwież katalog bez zmiany jego zawartości oraz po błędzie sieci. Przyciski powinny wrócić do aktywnego stanu po sprawdzeniu lub błędzie. Tryb offline pozostaje używalny bez internetu.
+6. Po sukcesie sprawdź Mapy aktualne, marker wydania i generowanie domyślnej trasy.
+
+Testy automatyczne działają bez sieci. Weryfikują przekazanie nowego katalogu przez interceptor HTTP, migrację wersji paczek, integralność, anulowanie i odzyskiwanie katalogu po symulowanym przerwaniu publikacji.
+
+### Grupowanie pobranych regionów (2026-12-11)
+
+- Pobierz Łódzkie, Małopolskie, Mazowieckie, Opolskie, Podkarpackie, Śląskie i Świętokrzyskie na czystym zestawie map. Po rozwinięciu pobranych map oczekiwane jest siedem nagłówków; wspólny plik występuje tylko raz. Dla r01 jest to 110 plików.
+- Uruchom aplikację ponownie bez internetu: po zapisaniu metadanych katalogu grupowanie powinno pozostać takie samo.
+- Pobierz tylko brakujące dane trasy bez pełnego regionu: takie fragmenty mogą trafić do Pozostałych map. Wcześniejsze pliki nie są automatycznie usuwane.
+- Testy JVM InstalledPackAreasTest oraz RoadPackUpdatesTest obejmują niepełne sąsiednie regiony, brak duplikacji, preferencję dominującego regionu w kompletnym zestawie i brak rozszerzania aktualizacji niezmienionych ID przez nakładające się pliki.

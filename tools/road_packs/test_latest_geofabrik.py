@@ -5,10 +5,17 @@ import unittest
 from unittest.mock import patch
 
 import latest_geofabrik as fresh
-from release_local import update_release
+from release_local import update_release, release_id
 
 
 class LatestGeofabrikTest(unittest.TestCase):
+    def test_canonical_release_id_uses_snapshot_and_explicit_revision(self):
+        self.assertEqual('pl-2026-11-30-r01', release_id('2026-11-30T21:26:17Z'))
+        self.assertEqual('pl-2026-11-30-r02', release_id('2026-11-30T21:26:17Z', 2))
+        for invalid in (0, 100):
+            with self.assertRaises(ValueError):
+                release_id('2026-11-30T21:26:17Z', invalid)
+
     def test_listing_accepts_relative_and_absolute_dated_extracts_only(self):
         base = 'https://download.geofabrik.de/europe/poland/'
         parser = fresh.DatedExtracts(base + 'poland-latest.osm.pbf')
@@ -47,7 +54,7 @@ class LatestGeofabrikTest(unittest.TestCase):
             args.check_only = False
             update_release(args)
             output, release, cache, work, reviewed, regions, download = build.call_args.args
-            self.assertEqual((root, 'pl-2026-12-07', plan, ['r'], True), (output, release, reviewed, regions, download))
+            self.assertEqual((root, 'pl-2026-12-07-r01', plan, ['r'], True), (output, release, reviewed, regions, download))
             self.assertEqual('2026-12-07', cache.parent.name)
             self.assertEqual(cache.parent, work.parent)
             (root/release).mkdir()

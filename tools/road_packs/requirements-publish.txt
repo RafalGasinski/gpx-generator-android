@@ -1,0 +1,2 @@
+# Optional: only required for R2 publication, not for offline package building.
+boto3>=1.40.0,<2
