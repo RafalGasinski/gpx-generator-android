@@ -146,6 +146,14 @@ odpowiedzialności do istniejących obszarów, bez refaktoryzacji całego projek
 - Mapa powinna umożliwiać powrót do wybranego punktu, a po generowaniu objąć
   całą trasę. Sprawdzaj też klawiaturę przy przełączaniu zakładek; występował
   czarny obszar wielkości klawiatury na wszystkich zakładkach.
+- Zakładka Zapisane korzysta z `SavedRoutesViewModel` i `gpx/SavedRouteStore`.
+  Planer służy do wyznaczania, Trasa pokazuje bieżący wynik. Ręczny zapis
+  w `noBackupFilesDir/saved_routes` obejmuje GPX, mały opis z miniaturą
+  i opcjonalnie kompletny `roadbook-v1.json`. Starszy GPX bez roadbooka pozostaje
+  dostępny. Lista odczytuje tylko opisy, rozwinięcie wczytuje ślad do mapy.
+  Wczytanie do zakładki Trasa wymaga odczytu wszystkich zapisanych danych przed
+  `requestRouteChange`. Podmiana następuje po potwierdzeniu, bez przebudowy grafu.
+  Używaj wspólnego RoadbookPreview. Nie pokazuj fikcyjnej diagnostyki routingu.
 - Otwarcie aplikacji nawigacyjnej z GPX i import w serwisie WWW to różne integracje.
   Samo otwarcie strony lub pobranie pliku nie dowodzi importu. W szczególności
   Mapy.com WWW jest na wspólnej liście ręcznego importu: zapis GPX i otwarcie strony.

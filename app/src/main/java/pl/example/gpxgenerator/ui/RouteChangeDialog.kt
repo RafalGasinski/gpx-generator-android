@@ -4,6 +4,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import pl.example.gpxgenerator.GeneratorTab
 import pl.example.gpxgenerator.GeneratorViewModel
 
 /** Shown at the screen root, also for map-source actions on the Maps tab. */
@@ -13,8 +14,12 @@ internal fun RouteChangeDialog(model: GeneratorViewModel) {
     AlertDialog(
         onDismissRequest = model::cancelRouteChange,
         title = { Text("Usunąć bieżący wynik?") },
-        text = { Text("${pending.message} usunie wygenerowaną trasę z podglądu wraz z roadbookiem, jeśli został utworzony. " +
-            "Możesz ją wcześniej zapisać jako GPX. Kontynuować?") },
+        text = {
+            val what = if (pending.candidate.roadbook != null) "bieżącą trasę i jej roadbook" else "bieżącą trasę"
+            val hint = if (pending.candidate.savedGpx == null) "Możesz wcześniej zapisać wynik w zakładce „${GeneratorTab.ROUTE.label}”. "
+                else ""
+            Text("${pending.message} usunie $what z podglądu. ${hint}Kontynuować?")
+        },
         confirmButton = { TextButton(enabled = !model.isLoading.value, onClick = model::confirmRouteChange) { Text("Kontynuuj") } },
         dismissButton = { TextButton(onClick = model::cancelRouteChange) { Text("Zachowaj trasę") } }
     )

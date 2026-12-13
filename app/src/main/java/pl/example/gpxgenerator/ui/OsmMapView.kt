@@ -29,7 +29,6 @@ import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
-import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.model.GeoPoint
 
 enum class MapSelectionMode { SET_START, SET_END, SET_VIA, VIEW_ONLY }
@@ -39,7 +38,7 @@ data class ViaMapPoint(val id: Long, val number: Int, val point: GeoPoint)
 fun OsmMapView(
     startPoint: GeoPoint?,
     endPoint: GeoPoint?,
-    routeCandidate: RouteCandidate?,
+    routePoints: List<GeoPoint>?,
     selectionMode: MapSelectionMode,
     onPointSelected: (GeoPoint) -> Unit,
     onStartPointSet: ((GeoPoint) -> Unit)? = null,
@@ -56,14 +55,14 @@ fun OsmMapView(
     val cameraLat = rememberSaveable { mutableDoubleStateOf(startPoint?.latitude ?: 49.9961) }
     val cameraLon = rememberSaveable { mutableDoubleStateOf(startPoint?.longitude ?: 20.0358) }
     val cameraZoom = rememberSaveable { mutableDoubleStateOf(7.5) }
-    val framedRoute = remember { arrayOfNulls<RouteCandidate>(1) }
-    val routeBounds = remember(routeCandidate) {
-        routeCandidate?.takeIf { it.roadPoints.isNotEmpty() }?.let { candidate ->
-            var south = candidate.start.latitude
+    val framedRoute = remember { arrayOfNulls<List<GeoPoint>>(1) }
+    val routeBounds = remember(routePoints) {
+        routePoints?.takeIf { it.isNotEmpty() }?.let { points ->
+            var south = points.first().latitude
             var north = south
-            var west = candidate.start.longitude
+            var west = points.first().longitude
             var east = west
-            for (point in candidate.roadPoints) {
+            for (point in points) {
                 south = minOf(south, point.latitude)
                 north = maxOf(north, point.latitude)
                 west = minOf(west, point.longitude)
@@ -110,11 +109,11 @@ fun OsmMapView(
                 }
                 override fun longPressHelper(p: OsmGeoPoint?): Boolean = false
             }))
-            routeCandidate?.let { candidate ->
-                if (candidate.roadPoints.isNotEmpty()) map.overlays.add(Polyline(map).apply {
+            routePoints?.let { points ->
+                if (points.isNotEmpty()) map.overlays.add(Polyline(map).apply {
                     outlinePaint.color = if (darkTheme) Color.rgb(96, 165, 250) else Color.rgb(37, 99, 235)
                     outlinePaint.strokeWidth = 8f
-                    setPoints(candidate.roadPoints.map { OsmGeoPoint(it.latitude, it.longitude) })
+                    setPoints(points.map { OsmGeoPoint(it.latitude, it.longitude) })
                 })
             }
             fun addMarker(point: GeoPoint, label: String, titleText: String, color: Int,
@@ -163,16 +162,16 @@ fun OsmMapView(
                 map.controller.setCenter(OsmGeoPoint(it.latitude, it.longitude))
                 onFocusHandled()
             }
-            if (routeCandidate != null && routeBounds != null && framedRoute[0] !== routeCandidate) {
-                framedRoute[0] = routeCandidate
+            if (routePoints != null && routeBounds != null && framedRoute[0] !== routePoints) {
+                framedRoute[0] = routePoints
                 val padding = (48 * map.resources.displayMetrics.density).toInt()
                 map.doOnLayout {
-                    if (framedRoute[0] === routeCandidate) {
+                    if (framedRoute[0] === routePoints) {
                         map.zoomToBoundingBox(routeBounds, false, padding)
                     }
                 }
             }
-            if (routeCandidate == null) framedRoute[0] = null
+            if (routePoints == null) framedRoute[0] = null
             map.invalidate()
         }
     )

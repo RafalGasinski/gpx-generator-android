@@ -13,13 +13,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import pl.example.gpxgenerator.GeneratorViewModel
+import pl.example.gpxgenerator.SavedRoutesViewModel
 import pl.example.gpxgenerator.generator.RouteCandidate
 import pl.example.gpxgenerator.gpx.GpxExporter
 import pl.example.gpxgenerator.routing.*
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, appsList: List<NavAppInfo>) {
+internal fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, appsList: List<NavAppInfo>,
+                         saved: SavedRoutesViewModel) {
     val context = LocalContext.current
     val scope = model.taskScope
     var isError by model.isError
@@ -31,7 +33,10 @@ fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, appsList: 
     }
     if (candidate.roadbookSuppressed) Text("Roadbook wyłączono ze względu na rozmiar grafu.",
         style = MaterialTheme.typography.bodySmall)
+    candidate.savedGpx?.let { Text(it.name, style = MaterialTheme.typography.titleLarge) }
     Text("%.1f km".format(candidate.estimatedDistanceKm), style = MaterialTheme.typography.headlineMedium)
+    if (candidate.savedGpx == null) SaveRouteButton(candidate, model, saved)
+    else Text("Wczytano z zapisanych · ${candidate.trackPointCount} pkt GPX", style = MaterialTheme.typography.bodyMedium)
     candidate.roadbook?.let { RoadbookPreview(it) }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -118,6 +123,7 @@ fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, appsList: 
             }
         }
     }
+    if (candidate.savedGpx != null) return
     var expanded by rememberSaveable { mutableStateOf(false) }
     TextButton(onClick = { expanded = !expanded }) {
         Text(if (expanded) "Ukryj diagnostykę trasy" else "Pokaż diagnostykę trasy")

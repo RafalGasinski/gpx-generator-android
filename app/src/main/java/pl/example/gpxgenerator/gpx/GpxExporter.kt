@@ -6,15 +6,15 @@ import android.net.Uri
 import androidx.core.content.FileProvider
 import pl.example.gpxgenerator.generator.RouteCandidate
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.Instant
 
 object GpxExporter {
 
-    fun exportToGpxString(candidate: RouteCandidate, name: String = "Trasa Motocyklowa"): String {
-        val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-        val nowStr = isoFormat.format(Date())
+    fun exportToGpxString(candidate: RouteCandidate, name: String = candidate.savedGpx?.name ?: "Trasa Motocyklowa"): String =
+        buildString { writeTrack(this, candidate, name, candidate.savedGpx?.savedAt ?: System.currentTimeMillis()) }
+
+    internal fun writeTrack(out: Appendable, candidate: RouteCandidate, name: String, timestamp: Long) {
+        val nowStr = Instant.ofEpochMilli(timestamp).toString()
         val escapedName = xmlEscape(name)
 
         val start = candidate.start
@@ -32,11 +32,8 @@ object GpxExporter {
   </wpt>
             """.trimIndent()
         }
-        val trkptXml = candidate.roadPoints.joinToString("\n") { p ->
-            "      <trkpt lat=\"${p.latitude}\" lon=\"${p.longitude}\" />"
-        }
 
-        return """<?xml version="1.0" encoding="UTF-8"?>
+        out.append("""<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="GPX Generator Android"
      xmlns="http://www.topografix.com/GPX/1/1"
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -53,10 +50,13 @@ $wptXml
   <trk>
     <name>$escapedName</name>
     <trkseg>
-$trkptXml
-    </trkseg>
+""")
+        for (point in candidate.roadPoints) {
+            out.append("      <trkpt lat=\"${point.latitude}\" lon=\"${point.longitude}\" />\n")
+        }
+        out.append("""    </trkseg>
   </trk>
-</gpx>""".trimIndent()
+</gpx>""")
     }
 
     fun saveGpxFile(context: Context, candidate: RouteCandidate, fileName: String = "trasa_motocyklowa.gpx"): Pair<File, Uri> {

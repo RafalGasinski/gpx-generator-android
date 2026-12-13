@@ -1,6 +1,7 @@
 package pl.example.gpxgenerator.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -12,15 +13,19 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import pl.example.gpxgenerator.R
 import pl.example.gpxgenerator.roadbook.*
 import java.util.Locale
 import kotlin.math.cos
@@ -59,19 +64,32 @@ fun RoadbookPreview(book: Roadbook) {
             }
         }
         if (selected in book.instructions.indices) {
-            val note = book.instructions[selected]
+            val index = selected
+            val note = book.instructions[index]
+            val hasNext = index < book.instructions.lastIndex
+            val next: () -> Unit = { if (hasNext) selected = index + 1 }
             AlertDialog(
                 onDismissRequest = { selected = -1 },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+                modifier = Modifier.padding(horizontal = 12.dp),
                 title = { Text("Instrukcja ${note.number} / ${book.instructions.size}") },
                 text = {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(maneuverLabel(note), style = MaterialTheme.typography.titleLarge)
                         SurfaceNoticeText(note)
                         Text("Od startu: ${km(note.distanceKm)} km\nOd poprzedniej: ${km(note.distanceFromPreviousKm)} km")
-                        JunctionDiagram(note, Modifier.fillMaxWidth().height(180.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            TextButton(onClick = { selected-- }, enabled = selected > 0) { Text("Poprzednia") }
-                            TextButton(onClick = { selected++ }, enabled = selected < book.instructions.lastIndex) { Text("Następna") }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            val arrow = painterResource(R.drawable.ic_roadbook_next)
+                            FilledTonalIconButton(onClick = { selected = index - 1 }, enabled = index > 0) {
+                                Icon(arrow, "Poprzednia instrukcja", Modifier.rotate(180f))
+                            }
+                            val advance = if (hasNext) Modifier.clickable(
+                                role = Role.Button, onClickLabel = "Następna instrukcja", onClick = next
+                            ) else Modifier
+                            JunctionDiagram(note, Modifier.weight(1f).height(180.dp).then(advance))
+                            FilledTonalIconButton(onClick = next, enabled = hasNext) {
+                                Icon(arrow, "Następna instrukcja")
+                            }
                         }
                     }
                 },

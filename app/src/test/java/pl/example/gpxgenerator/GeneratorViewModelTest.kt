@@ -21,6 +21,12 @@ class GeneratorViewModelTest {
         }
     }
 
+    @Test fun plannerIsTheLaunchTabAndRouteIsTheResultTab() {
+        assertEquals(GeneratorTab.PLANNER, GeneratorViewModel().selectedTab.value)
+        assertEquals("Planer", GeneratorTab.PLANNER.label)
+        assertEquals("Trasa", GeneratorTab.ROUTE.label)
+    }
+
     @Test fun changingRouteModeWaitsForConfirmationInBothDirections() {
         for (original in listOf(false, true)) {
             val model = GeneratorViewModel()
@@ -75,7 +81,7 @@ class GeneratorViewModelTest {
         val route = readyRoute(model)
         model.requestLoopMode(false)
         model.selectRoutePoint(MapSelectionMode.SET_END)
-        model.selectedTab.value = GeneratorTab.RESULT
+        model.selectedTab.value = GeneratorTab.ROUTE
         assertSame(route, model.currentCandidate.value)
         assertNull(model.pendingRouteChange.value)
     }
@@ -194,10 +200,10 @@ class GeneratorViewModelTest {
 
     @Test fun stageRequirementCreatesAViaOnlyWhenOneIsMissing() {
         val model = GeneratorViewModel()
-        model.selectedTab.value = GeneratorTab.RESULT
+        model.selectedTab.value = GeneratorTab.ROUTE
         model.useStagedRouting()
         assertTrue(model.stagedRouting.value)
-        assertEquals(GeneratorTab.ROUTE, model.selectedTab.value)
+        assertEquals(GeneratorTab.PLANNER, model.selectedTab.value)
         val id = model.viaPoints.value.single().id
         model.setViaPoint(id, GeoPoint(50.86, 20.62), "Kielce")
         model.useStagedRouting()

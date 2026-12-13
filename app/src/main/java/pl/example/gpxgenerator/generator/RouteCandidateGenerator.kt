@@ -18,6 +18,9 @@ import pl.example.gpxgenerator.offline.packs.RoadPackReader
 import pl.example.gpxgenerator.offline.packs.RoadPackReadStats
 import pl.example.gpxgenerator.network.RoadBounds
 
+/** Present only when the track came from the user's saved routes, without a new routing run. */
+data class SavedGpxOrigin(val id: String, val name: String, val savedAt: Long)
+
 data class RouteCandidate(
     val start: GeoPoint,
     val end: GeoPoint,
@@ -51,7 +54,8 @@ data class RouteCandidate(
     val stages: List<RouteStageReport> = emptyList(),
     val resourceWarning: RouteResourceAssessment? = null,
     val roadbookSuppressed: Boolean = false,
-    val resourceConfirmationTimeMs: Long = 0
+    val resourceConfirmationTimeMs: Long = 0,
+    val savedGpx: SavedGpxOrigin? = null
 )
 
 object RouteCandidateGenerator {

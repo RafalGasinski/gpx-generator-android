@@ -25,7 +25,7 @@
 
 Aktualizacja 2026-12-13: automatyczny transfer Mapy.com odłożono. Prototyp i jego
 testy pozostają, ale nie są podłączone do aktywnego UI. Aktualny scenariusz Mapy.com:
-wynik → Ręczny import pliku → Mapy.com → zapis GPX → otwarcie przeglądarki
+Trasa → Ręczny import pliku → Mapy.com → zapis GPX → otwarcie przeglądarki
 i ręczny import. Osobny przycisk transferu, kod testera i adres Workera nie są widoczne.
 Publikator paczek R2 pozostaje aktywny i przetestowany rzeczywistym małym uploadem.
 
@@ -1049,8 +1049,12 @@ W preferencjach przed generowaniem zaznaczyć „Generuj również roadbook”.
 Po zakończeniu nad podsumowaniem trasy pojawia się karta z liczbą instrukcji,
 dystansem i czasem samej analizy. „Otwórz roadbook” otwiera pełnoekranową siatkę
 czytaną od lewej do prawej. Adaptacyjna liczba kolumn, LazyVerticalGrid i Canvas
-bez bitmap ograniczają koszt przeglądania. Dotknięcie instrukcji powiększa ją;
-przyciski Poprzednia/Następna są blokowane na końcach. Szczegóły są przewijane,
+bez bitmap ograniczają koszt przeglądania. Dotknięcie kratki powiększa ją.
+Sprawdź, czy obie strzałki są po bokach na wysokości środka schematu.
+Dotknięcie powiększonego schematu lub prawej strzałki przechodzi o jedną
+instrukcję dalej. Cofanie działa tylko lewą strzałką. Na pierwszej instrukcji
+lewa strzałka jest nieaktywna, na ostatniej dotknięcie schematu i prawej
+strzałki pozostawia widoczną metę. Szczegóły są przewijane,
 żeby zachować dostęp do kontrolek przy poziomym ekranie i dużej czcionce.
 Kolory pochodzą z MaterialTheme. Ostrzeżenia modelu Roadbook są widoczne nad
 siatką. Nie dodano PDF ani automatycznego przełączania według GPS.
@@ -1248,7 +1252,7 @@ Origin. Pojawienie się śladu „Test lokalny Mapy.com” na mapie potwierdza i
 Wybierz „Zapisz GPX i otwórz Mapy.com” i zapisz plik w Pobranych. Sprawdź,
 czy otworzyła się przeglądarka, również gdy na telefonie jest aplikacja Mapy.com.
 Na zalogowanym koncie wybierz Narzędzia → Importuj GPX, wskaż zapisany plik
-i porównaj ślad z wygenerowaną trasą. Anulowanie zapisu powinno pozostawić ekran wyniku.
+i porównaj ślad z wygenerowaną trasą. Po anulowaniu zapisu aplikacja powinna pozostać w zakładce Trasa.
 
 ### Wcześniejsza wersja z ręcznym importem
 
@@ -1479,7 +1483,7 @@ JVMcheck237MiB obejmującegoXML/roadbook i nieposprzątane obiekty.
 
 1. Na trasie otwartej dodaj co najmniej jeden punkt via i wybierz Etapami.
 2. Wygeneruj trasę. Sprawdź wspólny punkt śladu na każdym via, numerację pinezek i cały ślad na mapie.
-3. W szczegółach wyniku sprawdź czas, liczbę węzłów i dróg oraz maksimum RAM i faz każdego etapu. Liczniki zbiorcze sumują odczyty etapów.
+3. W zakładce Trasa rozwiń diagnostykę i sprawdź czas, liczbę węzłów i dróg oraz maksimum RAM i faz każdego etapu. Liczniki zbiorcze sumują odczyty etapów.
 4. Zapisz GPX i sprawdź jeden ślad bez prostych łączników. Z roadbookiem sprawdź rosnący kilometraż, numerację Via i jedną instrukcję startu i mety.
 5. Powtórz z pięcioma via i z obrotem ekranu podczas obliczeń. Brak paczki lub połączenia w późniejszym etapie powinien wskazać etap i pozostawić aplikację bez wyniku częściowego.
 6. Porównaj Całość i Etapami na tym samym telefonie, paczkach i ustawieniach. Na starszym urządzeniu sprawdź Kraków–Radom z via w Kielcach. Pojedynczy etap nadal może przekroczyć pamięć urządzenia.
@@ -1492,13 +1496,13 @@ Po aktualizacji APK i ponownym uruchomieniu aplikacji wygeneruj trasę w trybie 
 
 ## Klawiatura i przełączanie zakładek
 
-Na ekranie Trasa dotknij pola Start, Meta lub Via, aby otworzyć klawiaturę. Przejdź do Mapy, Wynik i Opcje. Klawiatura powinna zniknąć, a obszar treści wrócić do pełnej wysokości. Powtórz kilka razy oraz po zmianie motywu i obrocie ekranu. Sprawdź również automatyczne przejście do Wyniku po wygenerowaniu trasy.
+Na ekranie Planer dotknij pola Start, Meta lub Via, aby otworzyć klawiaturę. Przejdź do zakładek Mapy, Trasa, Zapisane i Opcje. Klawiatura powinna zniknąć, a obszar treści wrócić do pełnej wysokości. Powtórz kilka razy oraz po zmianie motywu i obrocie ekranu. Sprawdź również automatyczne przejście do zakładki Trasa po wygenerowaniu trasy.
 
 Zgłoszony na Nokii czarny prostokąt pojawiał się na wszystkich zakładkach i miał rozmiar zbliżony do klawiatury. Sekwencja odtworzenia nie została ustalona. Poprawka jawnie ustawia adjustResize, usuwa fokus i chowa IME po zmianie zakładki oraz stosuje ustawienia pasków systemowych przy zmianie motywu.
 
 ## Ostrzeżenie zasobów i obowiązkowe etapy
 
-- Dla sterty 512 MiB sprawdź ostrzeżenie od 1 500 000 węzłów lub 160 000 dróg. Dopuszczone po potwierdzeniu są wartości do 1 924 347 węzłów i 212 770 dróg włącznie. Powyżej dowolnej granicy obowiązują etapy. W diagnostyce wyniku podane są progi obliczone dla rzeczywistej sterty urządzenia.
+- Dla sterty 512 MiB sprawdź ostrzeżenie od 1 500 000 węzłów lub 160 000 dróg. Dopuszczone po potwierdzeniu są wartości do 1 924 347 węzłów i 212 770 dróg włącznie. Powyżej dowolnej granicy obowiązują etapy. Diagnostyka w zakładce Trasa pokazuje progi obliczone dla rzeczywistej sterty urządzenia.
 - Z zaznaczonym roadbookiem wybierz Wyznacz GPX mimo ryzyka. Wynik powinien zawierać ślad i ostrzeżenie, a roadbook być wyłączony. Czas wyniku pomija oczekiwanie na decyzję.
 - Wybierz Podziel na etapy. Aplikacja powinna wrócić do planowania z włączonym trybem Etapami. Bez via powstaje pusty pierwszy punkt; ustaw go przed generowaniem.
 - Przy twardym odcięciu sprawdź brak przycisku kontynuacji generowania w całości. Zmniejsz etap, jeśli komunikat wskazuje jego numer. Sprawdź również za dużą pętlę.
@@ -1522,3 +1526,19 @@ Testy automatyczne działają bez sieci. Weryfikują przekazanie nowego katalogu
 - Uruchom aplikację ponownie bez internetu: po zapisaniu metadanych katalogu grupowanie powinno pozostać takie samo.
 - Pobierz tylko brakujące dane trasy bez pełnego regionu: takie fragmenty mogą trafić do Pozostałych map. Wcześniejsze pliki nie są automatycznie usuwane.
 - Testy JVM InstalledPackAreasTest oraz RoadPackUpdatesTest obejmują niepełne sąsiednie regiony, brak duplikacji, preferencję dominującego regionu w kompletnym zestawie i brak rozszerzania aktualizacji niezmienionych ID przez nakładające się pliki.
+
+### Zakładka Zapisane
+
+- Na pustej liście użyj „Zaplanuj trasę”. Wygeneruj trasę, w zakładce „Trasa” wybierz „Zapisz trasę”, zmień nazwę, anuluj i sprawdź, że wynik pozostał. Ponownie otwórz zapis i zatwierdź.
+- Porównaj nazwę, dystans, lokalną datę zapisu i rozmiar pliku GPX. Zapisz drugą trasę o tej samej nazwie. Oba wpisy powinny pozostać niezależne, nowszy na górze.
+- Rozwiń i zwiń wpis, otwórz kolejny, sprawdź podgląd całego śladu, punktów via i pętli. Przesuwanie mapy nie może zmieniać pinezek planera. Sprawdź obrót, zmianę zakładki i tryb ciemny.
+- Po restarcie offline sprawdź miniatury i pełny ślad. Podkład mapy może wymagać internetu. Zapisz kopię GPX w wybranym folderze, sprawdź ślad i brak dodatkowej prostej start–meta. Anuluj usunięcie, potem potwierdź. Kopia i drugi wpis powinny pozostać dostępne.
+- Testy JVM `SavedRouteStoreTest` używają wyłącznie tymczasowych katalogów i danych syntetycznych.
+
+### Wczytanie trasy i roadbooka
+
+- Zapisz trasę z roadbookiem, następnie inną bez niego. Po restarcie i bez dostępu do sieci wybierz w pustej zakładce Trasa „Wczytaj z zapisanych”. Rozwiń wpis z oznaczeniem Roadbook, wybierz „Wczytaj trasę z roadbookiem”. Oczekuj przejścia do zakładki Trasa bez uruchamiania wyznaczania.
+- Porównaj ślad, nazwę, dystans, liczbę i treść instrukcji, symbole rond, via i szutru. Sprawdź otwieranie kratki, nawigację po instrukcjach i eksport GPX. Nie powinno być diagnostyki z nieistniejącego pomiaru.
+- Wybierz inny wpis i anuluj podmianę. Bieżące punkty i roadbook muszą pozostać. Powtórz, potwierdź i sprawdź, że poprzedni roadbook zniknął. Oba zapisy pozostają na liście.
+- W Planerze sprawdź odtworzenie punktów, trybu etapowego, kierunku i celu pętli dla nowych zapisów. Starsze wpisy zawierają tylko ślad i punkty GPX. Samo rozwijanie listy nie zmienia planera.
+- Testy JVM `SavedRouteRestoreTest` obejmują starszy format, brak i uszkodzenie roadbooka, podmianę, anulowanie, pętle oraz zgodność instrukcji i ponownie wyeksportowanego śladu.

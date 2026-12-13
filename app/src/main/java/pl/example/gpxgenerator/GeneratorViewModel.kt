@@ -13,6 +13,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.example.gpxgenerator.gpx.GpxExporter
+import pl.example.gpxgenerator.gpx.SavedRoute
 import pl.example.gpxgenerator.routing.WebGpxTarget
 import pl.example.gpxgenerator.routing.BrowserGpxTransfer
 import pl.example.gpxgenerator.routing.GpxTransferConnection
@@ -37,7 +38,7 @@ data class RouteResourceConfirmation(
 )
 
 enum class GeneratorTab(val label: String) {
-    ROUTE("Trasa"), MAPS("Mapy"), RESULT("Wynik"), OPTIONS("Opcje")
+    PLANNER("Planer"), MAPS("Mapy"), ROUTE("Trasa"), SAVED("Zapisane"), OPTIONS("Opcje")
 }
 
 data class ViaPointInput(val id: Long, val query: String = "", val point: GeoPoint? = null,
@@ -59,7 +60,7 @@ class GeneratorViewModel : ViewModel() {
 
     fun useStagedRouting() {
         invalidateRoute()
-        selectedTab.value = GeneratorTab.ROUTE
+        selectedTab.value = GeneratorTab.PLANNER
         if (loopMode.value) {
             statusMessage.value = "Zmniejsz długość pętli lub wybierz trasę z punktami via."
             return
@@ -73,7 +74,7 @@ class GeneratorViewModel : ViewModel() {
         }
     }
 
-    val selectedTab = mutableStateOf(GeneratorTab.ROUTE)
+    val selectedTab = mutableStateOf(GeneratorTab.PLANNER)
     val routingErrorDetails = mutableStateOf<Pair<String, String>?>(null)
     val isLocatingStart = mutableStateOf(false)
     val startLocationHint = mutableStateOf<String?>(null)
@@ -361,6 +362,45 @@ class GeneratorViewModel : ViewModel() {
 
     private fun updateVia(id: Long, change: (ViaPointInput) -> ViaPointInput) {
         viaPoints.value = viaPoints.value.map { if (it.id == id) change(it) else it }
+    }
+
+    /** The GPX and optional roadbook are already decoded before we ask to discard anything. */
+    internal fun requestSavedRoute(route: SavedRoute, restored: RouteCandidate) {
+        if (isLoading.value || isImportingMap.value || isLocatingStart.value) return
+        require(restored.savedGpx?.id == route.id)
+        if (currentCandidate.value?.savedGpx?.id == route.id) {
+            selectedTab.value = GeneratorTab.ROUTE
+            return
+        }
+        requestRouteChange("Wczytanie trasy „${route.name}”") {
+            startSearch.clear()
+            endSearch.clear()
+            clearViaSearches()
+            viaSearches.clear()
+            selectedViaId.value = null
+            mapSelectionMode.value = MapSelectionMode.SET_START
+            fun coords(point: GeoPoint) = "%.6f, %.6f".format(java.util.Locale.US, point.latitude, point.longitude)
+            startPoint.value = restored.start
+            endPoint.value = restored.end
+            startCoordText.value = coords(restored.start)
+            endCoordText.value = coords(restored.end)
+            startQuery.value = startCoordText.value
+            endQuery.value = endCoordText.value
+            loopMode.value = restored.loopTargetKm != null
+            restored.loopTargetKm?.let { loopDistance.value = it.toString().removeSuffix(".0") }
+            route.loopBearing?.let { loopBearing.value = it }
+            viaPoints.value = if (loopMode.value) emptyList() else restored.viaPoints.map {
+                ViaPointInput(nextViaId++, coords(it), it)
+            }
+            stagedRouting.value = route.staged
+            route.preferences?.let {
+                allowGravel.value = it.allowGravel
+                allowSchengenCrossings.value = it.allowSchengenCrossings
+            }
+            generateRoadbook.value = restored.roadbook != null
+            currentCandidate.value = restored
+            selectedTab.value = GeneratorTab.ROUTE
+        }
     }
 
     fun requestLoopMode(value: Boolean) {

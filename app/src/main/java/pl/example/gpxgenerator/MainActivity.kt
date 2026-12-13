@@ -6,6 +6,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import pl.example.gpxgenerator.ui.ObserveInstalledRegions
 import pl.example.gpxgenerator.ui.RouteResult
+import pl.example.gpxgenerator.ui.SavedRoutesTab
 import pl.example.gpxgenerator.offline.packs.RoadPackStore
 import pl.example.gpxgenerator.routing.NavAppInfo
 import android.os.Bundle
@@ -60,6 +61,8 @@ class MainActivity : ComponentActivity() {
 
     private val generatorViewModel by lazy { ViewModelProvider(this)[GeneratorViewModel::class.java] }
 
+    private val savedRoutes by lazy { ViewModelProvider(this)[SavedRoutesViewModel::class.java] }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         OsmAndHelper.bindAidlService(this)
@@ -74,7 +77,7 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    GeneratorScreen(generatorViewModel, themeMode, onThemeModeChanged)
+                    GeneratorScreen(generatorViewModel, savedRoutes, themeMode, onThemeModeChanged)
                 }
             }
         }
@@ -100,7 +103,8 @@ private val PRESETS = listOf(
 )
 
 @Composable
-private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onThemeModeChanged: (ThemeMode) -> Unit) {
+private fun GeneratorScreen(model: GeneratorViewModel, saved: SavedRoutesViewModel,
+                            themeMode: ThemeMode, onThemeModeChanged: (ThemeMode) -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { RoadPackStore(File(context.filesDir, "road_packs")) }
     LaunchedEffect(model) {
@@ -130,35 +134,48 @@ private fun GeneratorScreen(model: GeneratorViewModel, themeMode: ThemeMode, onT
     }
     val pages = rememberSaveableStateHolder()
     LaunchedEffect(model.isLoading.value) {
-        if (model.isLoading.value) pages.removeState(GeneratorTab.RESULT.name)
+        if (model.isLoading.value) pages.removeState(GeneratorTab.ROUTE.name)
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         TabRow(selectedTabIndex = selected.ordinal) {
             GeneratorTab.entries.forEach { tab ->
                 Tab(selected = selected == tab, onClick = { model.selectedTab.value = tab }) {
-                    Text(tab.label, modifier = Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.labelLarge)
+                    Text(tab.label, modifier = Modifier.padding(vertical = 16.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
             }
         }
         pages.SaveableStateProvider(selected.name) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            val page = if (selected == GeneratorTab.SAVED) Modifier.fillMaxSize() else {
+                val routeId = if (selected == GeneratorTab.ROUTE) model.currentCandidate.value?.savedGpx?.id else null
+                val scroll = key(routeId) { rememberScrollState() }
+                Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp)
+            }
+            Column(page,
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (selected != GeneratorTab.ROUTE) StatusMessage(model)
+                if (selected != GeneratorTab.PLANNER && selected != GeneratorTab.SAVED) StatusMessage(model)
                 when (selected) {
-                    GeneratorTab.ROUTE -> {
+                    GeneratorTab.PLANNER -> {
                         RoutePlannerTab(model)
                         StatusMessage(model)
                     }
                     GeneratorTab.MAPS -> OfflineRoadSource(model, store, onSourceChanged = model::invalidateRoute)
-                    GeneratorTab.RESULT -> {
+                    GeneratorTab.ROUTE -> {
                         val candidate = model.currentCandidate.value
-                        if (candidate != null) RouteResult(candidate, model, installedNavApps.value)
+                        if (candidate != null) RouteResult(candidate, model, installedNavApps.value, saved)
                         else {
                             if (model.isLoading.value) RouteProgress(model.liveProgressText.value)
-                            else Text("Wygeneruj trasę, aby zapisać lub udostępnić GPX.")
-                            OutlinedButton(onClick = { model.selectedTab.value = GeneratorTab.ROUTE }) { Text("Wróć do planowania") }
+                            else {
+                                Text("Wyznacz trasę w zakładce „${GeneratorTab.PLANNER.label}” lub wczytaj ją z zapisanych.")
+                                Button(onClick = { model.selectedTab.value = GeneratorTab.SAVED }) {
+                                    Text("Wczytaj z zapisanych")
+                                }
+                            }
+                            OutlinedButton(onClick = { model.selectedTab.value = GeneratorTab.PLANNER }) { Text("Wróć do planera") }
                         }
                     }
+                    GeneratorTab.SAVED -> SavedRoutesTab(saved, model)
                     GeneratorTab.OPTIONS -> AppOptions(model, themeMode, onThemeModeChanged, osmandStatus, installedNavApps)
                 }
             }
@@ -396,7 +413,7 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                 focusRequest = model.mapFocusRequest.value,
                 onFocusHandled = { model.mapFocusRequest.value = null },
                 endPoint = if (model.loopMode.value) null else endPoint,
-                routeCandidate = currentCandidate,
+                routePoints = currentCandidate?.roadPoints,
                 selectionMode = if (isLoading) MapSelectionMode.VIEW_ONLY else if (model.loopMode.value) MapSelectionMode.SET_START else mapSelectionMode,
                 viaPoints = if (model.loopMode.value) currentCandidate?.viaPoints?.mapIndexed { index, point -> ViaMapPoint(-index.toLong() - 1, index + 1, point) }.orEmpty() else model.viaPoints.value.mapIndexedNotNull { index, via -> via.point?.let { ViaMapPoint(via.id, index + 1, it) } },
                 selectedViaId = model.selectedViaId.value,
@@ -728,7 +745,7 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                                 }
                                 currentCandidate = candidate
                                 if (candidate.roadbookSuppressed) model.generateRoadbook.value = false
-                                if (model.selectedTab.value == GeneratorTab.ROUTE) model.selectedTab.value = GeneratorTab.RESULT
+                                if (model.selectedTab.value == GeneratorTab.PLANNER) model.selectedTab.value = GeneratorTab.ROUTE
                                 isError = false
                                 statusMessage = null
                                 val maxAdjustment = (listOf(candidate.startSnapDistanceKm, candidate.endSnapDistanceKm) + candidate.viaSnapDistancesKm).maxOrNull() ?: 0.0
