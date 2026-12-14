@@ -17,7 +17,8 @@
         <package android:name="de.kurviger.k3" />
         <package android:name="de.kurviger.app" />
         <package android:name="com.calimoto.calimoto" />
-        <package android:name="com.royalenfield.riderapp" />
+        <package android:name="com.royalenfield.reprime" />
+        <package android:name="com.eu.royalenfield.reprime" />
         <package android:name="com.tomtom.gns.androidapp" />
         <package android:name="com.garmin.android.apps.explore" />
         <package android:name="menion.android.locus" />

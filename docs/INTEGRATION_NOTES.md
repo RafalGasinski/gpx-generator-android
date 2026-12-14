@@ -26,6 +26,14 @@ Każdy wariant trzeba zapisać osobno.
   przez `FileProvider` z prawem odczytu i typem `application/gpx+xml`.
   Standardowo próbuje `ACTION_VIEW`, a przy braku odbiorcy tej akcji
   w wybranej aplikacji próbuje `ACTION_SEND`.
+- **Royal Enfield** i **Royal Enfield (UE)** mają osobne skróty dla pakietów
+  `com.royalenfield.reprime` i `com.eu.royalenfield.reprime`. Skrót pojawia się,
+  gdy w danym pakiecie Android znajdzie eksportowaną aktywność obsługującą GPX,
+  do której Generator ma wymagane uprawnienia. Sprawdzamy URI z `FileProvider`
+  bez tworzenia pliku. Po kliknięciu ponawiamy sprawdzenie i kierujemy plik
+  do wybranej aktywności. Pierwszeństwo ma `ACTION_VIEW`. Jeśli dostępne jest
+  tylko `ACTION_SEND`, używamy go od razu. Samo wykrycie odbiorcy nie gwarantuje
+  importu śladu. Pozostałe skróty nadal zależą od instalacji aplikacji.
 - **Udostępnij plik GPX** otwiera systemowy wybór odbiorcy. Można go użyć,
   gdy aplikacji nie ma na liście skrótów.
 - **OsmAnd** jako główna aplikacja ma [osobną obsługę](../app/src/main/java/pl/example/gpxgenerator/routing/OsmAndHelper.kt).

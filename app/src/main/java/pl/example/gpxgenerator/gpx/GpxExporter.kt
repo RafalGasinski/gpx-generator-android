@@ -59,15 +59,21 @@ $wptXml
 </gpx>""")
     }
 
-    fun saveGpxFile(context: Context, candidate: RouteCandidate, fileName: String = "trasa_motocyklowa.gpx"): Pair<File, Uri> {
-        val gpxContent = exportToGpxString(candidate)
-        val dir = File(context.cacheDir, "gpx_exports").apply { mkdirs() }
-        val file = File(dir, fileName)
-        file.writeText(gpxContent, Charsets.UTF_8)
+    private const val DEFAULT_FILE_NAME = "trasa_motocyklowa.gpx"
 
-        val authority = "${context.packageName}.fileprovider"
-        val uri = FileProvider.getUriForFile(context, authority, file)
-        return Pair(file, uri)
+    private fun exportFile(context: Context, fileName: String) =
+        File(context.cacheDir, "gpx_exports/$fileName")
+
+    /** PackageManager can match the real export URI without creating a file or granting access. */
+    internal fun exportUri(context: Context, fileName: String = DEFAULT_FILE_NAME): Uri =
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", exportFile(context, fileName))
+
+    fun saveGpxFile(context: Context, candidate: RouteCandidate, fileName: String = DEFAULT_FILE_NAME): Pair<File, Uri> {
+        val gpxContent = exportToGpxString(candidate)
+        val file = exportFile(context, fileName)
+        file.parentFile?.mkdirs()
+        file.writeText(gpxContent, Charsets.UTF_8)
+        return file to exportUri(context, fileName)
     }
 
     /** URI returned by ACTION_CREATE_DOCUMENT, so the file is accessible outside app storage. */
