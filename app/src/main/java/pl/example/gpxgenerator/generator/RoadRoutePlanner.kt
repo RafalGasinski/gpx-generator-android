@@ -9,7 +9,8 @@ import kotlin.math.cos
 
 /** A stable projection onto one directed road segment, independent of graph ownership. */
 data class RoadAnchor(val fromNodeId: Long, val toNodeId: Long, val fraction: Double,
-    val point: GeoPoint, val highwayType: String, val fromPoint: GeoPoint, val toPoint: GeoPoint)
+    val point: GeoPoint, val highwayType: String, val fromPoint: GeoPoint, val toPoint: GeoPoint,
+    val through: Boolean = false)
 
 data class RoadRouteResult(
     val path: AStarResult,
@@ -82,7 +83,8 @@ object RoadRoutePlanner {
         }
 
         val searchStarted = System.nanoTime()
-        val path = AStarRouter.findPath(graph, startId, endId, extraNodes, extraEdges, captureTraversals, sources ?: emptyMap(), penalty)
+        val path = AStarRouter.findPath(graph, startId, endId, extraNodes, extraEdges, captureTraversals, sources ?: emptyMap(), penalty,
+            throughStart = startAnchor?.takeIf { it.through }, throughEnd = endAnchor?.takeIf { it.through })
             ?: throw IOException("Brak połączenia między dopasowanymi punktami po drogach bocznych. Przesuń pinezki na połączone drogi.")
         val searchFinished = System.nanoTime()
         val points = path.pathPoints.filterIndexed { index, point ->
@@ -93,7 +95,7 @@ object RoadRoutePlanner {
         return RoadRouteResult(
             path.copy(pathPoints = points), startSnap.distanceKm, endSnap.distanceKm,
             (searchStarted - snapStarted) / 1_000_000, (searchFinished - searchStarted) / 1_000_000,
-            endSnap.anchor(), startSnap.anchor()
+            endAnchor ?: endSnap.anchor(), startAnchor ?: startSnap.anchor()
         )
     }
 
@@ -109,7 +111,7 @@ object RoadRoutePlanner {
             throw IOException("Punkt via nie należy do połączonej sieci kolejnego etapu.")
         }
         val reverse = graph.adjacency[edge.toNodeId]?.firstOrNull { it.toNodeId == edge.fromNodeId }
-        return RoadSnap(edge, reverse, anchor.fraction, anchor.point, 0.0)
+        return RoadSnap(edge, reverse.takeUnless { anchor.through }, anchor.fraction, anchor.point, 0.0)
     }
 
     private data class RoadSnap(

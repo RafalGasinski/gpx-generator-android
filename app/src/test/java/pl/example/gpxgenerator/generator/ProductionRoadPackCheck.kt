@@ -163,4 +163,70 @@ class ProductionRoadPackCheck {
             "nodes per leg: ${longer.stages.map { it.offlineDiagnostics!!.nodes }}")
     }
 
+    @Test fun stagedVariantsOnLocalPacksKeepOnlyMandatoryViaAndContinuousRoadbooks() {
+        val root = File(requireNotNull(System.getProperty("road.production.root")))
+        val catalog = RoadPackCatalogCodec.parse(File(root, "catalog/regions.json").readText())
+        val installed = catalog.packs.map { it.id }.toSet()
+        val dataset = File(requireNotNull(System.getProperty("road.production.poland"))).reader().use(CountryBoundaryReader::read)
+        val start = GeoPoint(49.9961, 20.0358)
+        val radom = GeoPoint(51.4027, 21.1471)
+        val warsaw = GeoPoint(52.2297, 21.0122)
+        val policy = SchengenBorderPolicy.create(start, false) { dataset.countries.country(it)!! }
+        val preferences = RoutePreferences(allowGravel = false)
+        val heap = Runtime.getRuntime().maxMemory()
+        fun load(bounds: RoadBounds, files: List<File>): OsmRoadGraph {
+            val data = RoadPackReader.read(files, bounds, policy, preferences = preferences).roads
+            val resources = pl.example.gpxgenerator.memory.RouteResourcePolicy.assess(data.nodes.size, data.ways.size, heap)
+            pl.example.gpxgenerator.memory.RouteResourcePolicy.checkBeforeGraph(resources) { false }
+            return OsmRoadGraph.buildOwned(data, preferences, true, policy.graphSegmentFilter(data.nodes))
+        }
+        fun verify(end: GeoPoint, via: List<GeoPoint>, automatic: Boolean) {
+            val plan = if (automatic) AutomaticStages.plan(start, via, end, heap) else (via + end).map { StageTarget(it) }
+            val a = StagedRoutePlanner.generatePlan(start, plan, preferences, automatic = automatic) { from, target, anchor, _, _ ->
+                val bounds = target.boundsFrom(from, anchor?.through == true)
+                val files = RoadPackSelector.select(bounds, catalog, installed, borderPolicy = policy).relevant.map { File(root, it.path) }
+                val graph = load(bounds, files)
+                val trip = if (target.helper) AutomaticStages.routeToHelper(graph, from, target.point, anchor, true) {}
+                    else ViaRoutePlanner.findPath(graph, from, target.point, startAnchor = anchor, adaptStops = true, captureTraversals = true)
+                val points = trip.path.pathPoints
+                RouteCandidate(points.first(), points.last(), points, preferences, trip.path.totalDistanceKm,
+                    points.size, endAnchor = trip.endAnchor, roadbook = RoadbookGenerator.generate(graph, trip.path),
+                    alternativeRequest = AlternativeRequest(from, bounds, files, trip.anchors))
+            }
+            var loads = 0
+            val choices = StagedAlternatives.find(a) { leg, _ ->
+                loads++
+                val request = requireNotNull(leg.alternativeRequest)
+                RouteAlternatives.find(load(request.bounds, request.offlinePacks!!), leg, policy::validateRoute,
+                    stage = true, withBook = true)
+            }
+            val all = listOf(a) + choices
+            println("Automatic=$automatic, via=$via, stages=${a.stages.size}, distances=" +
+                all.map { "%.1f km (%d notes)".format(it.estimatedDistanceKm, it.roadbook!!.instructions.size) })
+            assertEquals(a.stages.size, loads)
+            assertEquals(via.size, a.viaPoints.size)
+            assertEquals(automatic, a.stages.any { it.helper })
+            assertTrue(choices.size in 1..2)
+            for ((i, route) in all.withIndex()) {
+                policy.validateRoute(route.roadPoints)
+                assertEquals(a.viaPoints, route.viaPoints)
+                val notes = route.roadbook!!.instructions
+                assertEquals(via.indices.map { it + 1 }, notes.flatMap { it.viaNumbers })
+                assertEquals(route.end, notes.last().point)
+                for (note in notes) assertEquals(route.roadPoints[note.pathIndex], note.point)
+                for (stage in route.stages.filter { it.helper }) {
+                    val j = stage.endPathIndex
+                    val anchor = a.stages[stage.number - 1].request!!.anchors.last()
+                    assertEquals(anchor.fromPoint, route.roadPoints[j - 1])
+                    assertEquals(anchor.toPoint, route.roadPoints[j + 1])
+                    assertNotEquals(anchor.toPoint, route.roadPoints[j - 2])
+                    assertNotEquals(anchor.fromPoint, route.roadPoints[j + 2])
+                }
+                for (prior in all.take(i)) assertTrue(TrackSegments(prior.roadPoints).overlap(route.roadPoints) <= .70)
+            }
+        }
+        verify(warsaw, emptyList(), true)
+        verify(warsaw, listOf(radom), true)
+        verify(radom, listOf(GeoPoint(50.8661, 20.6286)), false)
+    }
 }

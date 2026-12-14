@@ -1,6 +1,8 @@
 package pl.example.gpxgenerator.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -60,24 +62,35 @@ fun ViaPointsEditor(model: GeneratorViewModel) {
     val scope = model.taskScope
     val enabled = !model.isLoading.value
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (model.viaPoints.value.isNotEmpty()) {
-            Text("Wyznaczanie trasy", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((staged, title) in listOf(false to "Całość", true to "Etapami")) {
-                    OutlinedButton(onClick = {
-                        if (model.stagedRouting.value != staged) model.requestRouteChange {
-                            model.stagedRouting.value = staged
-                        }
-                    }, enabled = enabled, modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor =
-                            if (model.stagedRouting.value == staged) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surface)) {
-                        Text(title)
+        Text("Wyznaczanie trasy", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((staged, title) in listOf(false to "Całość", true to "Etapami")) {
+                OutlinedButton(onClick = {
+                    if (model.stagedRouting.value != staged) model.requestRouteChange {
+                        model.stagedRouting.value = staged
                     }
+                }, enabled = enabled, modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor =
+                        if (model.stagedRouting.value == staged) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface)) {
+                    Text(title)
                 }
             }
-            if (model.stagedRouting.value) Text(
-                "Każdy odcinek między punktami jest obliczany osobno, aby ograniczyć pamięć. Wynik to jeden GPX. Przebieg może różnić się od obliczenia całości.",
+        }
+        if (model.stagedRouting.value) {
+            if (model.viaPoints.value.isNotEmpty()) {
+                val split = model.splitLongStages.value
+                Row(Modifier.fillMaxWidth().toggleable(split, enabled = enabled, role = Role.Checkbox) { value ->
+                    model.requestRouteChange { model.splitLongStages.value = value }
+                }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = split, onCheckedChange = null, enabled = enabled)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Dziel też długie odcinki automatycznie")
+                }
+            }
+            Text(if (model.automaticStages)
+                "Aplikacja dobierze miejsca podziału, zachowując Twoje via. Otrzymasz jeden ślad GPX."
+            else "Każdy odcinek między punktami obliczymy osobno. Otrzymasz jeden ślad GPX.",
                 style = MaterialTheme.typography.bodySmall)
         }
         model.viaPoints.value.forEachIndexed { index, via ->

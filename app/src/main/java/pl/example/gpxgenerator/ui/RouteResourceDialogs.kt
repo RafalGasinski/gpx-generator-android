@@ -38,12 +38,12 @@ internal fun RouteResourceDialogs(model: GeneratorViewModel) {
                 Text(when {
                     model.loopMode.value -> "Ten obszar przekracza limit danych dla dostępnej pamięci. Skróć pętlę lub wybierz trasę z punktami via."
                     error.stageLabel != null -> "${error.stageLabel} nadal przekracza limit danych. Dodaj kolejny punkt via albo zmień punkty, aby zmniejszyć ten etap."
-                    else -> "Ten obszar przekracza limit danych dla dostępnej pamięci. Dodaj punkty via i wyznacz trasę etapami."
+                    else -> "Ten obszar przekracza limit danych dla dostępnej pamięci. Wybierz automatyczny podział. Możesz też wskazać własne via."
                 })
             },
             confirmButton = {
                 TextButton(onClick = { model.useStagedRouting() }) {
-                    Text(if (model.loopMode.value) "Zmień pętlę" else "Ustaw etapy")
+                    Text(if (model.loopMode.value) "Zmień pętlę" else "Ustaw podział automatyczny")
                 }
             },
             dismissButton = {

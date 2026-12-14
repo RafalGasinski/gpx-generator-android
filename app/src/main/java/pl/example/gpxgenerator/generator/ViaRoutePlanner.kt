@@ -18,9 +18,10 @@ object ViaRoutePlanner {
     fun findPath(graph: OsmRoadGraph, start: GeoPoint, end: GeoPoint, via: List<GeoPoint> = emptyList(),
                  adaptStops: Boolean = false,
                  captureTraversals: Boolean = false,
-                 onProgress: (String) -> Unit = {}, startAnchor: RoadAnchor? = null): ItineraryResult {
-        if (!adaptStops) return findExact(graph, start, end, via, onProgress, captureTraversals = captureTraversals, startAnchor = startAnchor)
-        try { return findExact(graph, start, end, via, onProgress, captureTraversals = captureTraversals, startAnchor = startAnchor) }
+                 onProgress: (String) -> Unit = {}, startAnchor: RoadAnchor? = null,
+                 endAnchor: RoadAnchor? = null): ItineraryResult {
+        if (!adaptStops) return findExact(graph, start, end, via, onProgress, captureTraversals = captureTraversals, startAnchor = startAnchor, endAnchor = endAnchor)
+        try { return findExact(graph, start, end, via, onProgress, captureTraversals = captureTraversals, startAnchor = startAnchor, endAnchor = endAnchor) }
         catch (e: java.io.InterruptedIOException) { throw e }
         catch (e: RoutingMemoryException) { throw e }
         catch (original: IOException) {
@@ -34,7 +35,7 @@ object ViaRoutePlanner {
             val preparationMs = (System.nanoTime() - started) / 1_000_000
             for (component in common.take(3)) {
                 val result = try { findExact(graph, start, end, via, onProgress,
-                    components.allowed(component), 1.0, captureTraversals, startAnchor) }
+                    components.allowed(component), 1.0, captureTraversals, startAnchor, endAnchor = endAnchor) }
                     catch (e: java.io.InterruptedIOException) { throw e }
                     catch (e: RoutingMemoryException) { throw e }
                     catch (e: IOException) { continue }
@@ -60,7 +61,8 @@ object ViaRoutePlanner {
                           onProgress: (String) -> Unit, allowedNode: ((Long) -> Boolean)? = null,
                           maxSnapKm: Double = RoadRoutePlanner.MAX_SNAP_DISTANCE_KM,
                           captureTraversals: Boolean = false, startAnchor: RoadAnchor? = null,
-                          fixedStops: List<RoadAnchor>? = null, penalty: SegmentPenalty? = null): ItineraryResult {
+                          fixedStops: List<RoadAnchor>? = null, penalty: SegmentPenalty? = null,
+                          endAnchor: RoadAnchor? = null): ItineraryResult {
         require(via.size <= MAX_VIA_POINTS) { "Możesz dodać maksymalnie $MAX_VIA_POINTS punktów via." }
         val stops = listOf(start) + via + end
         val points = ArrayList<GeoPoint>()
@@ -78,7 +80,7 @@ object ViaRoutePlanner {
             if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Przerwano wyznaczanie trasy")
             onProgress("Odcinek ${i + 1}/${stops.lastIndex}: ${label(i, stops.lastIndex)} → ${label(i + 1, stops.lastIndex)}")
             val leg = try { RoadRoutePlanner.findPath(graph, stops[i], stops[i + 1], maxSnapKm, allowedNode, captureTraversals,
-                fixedStops?.get(i) ?: (if (i == 0) startAnchor else null), fixedStops?.get(i + 1), penalty) }
+                fixedStops?.get(i) ?: (if (i == 0) startAnchor else null), fixedStops?.get(i + 1) ?: endAnchor.takeIf { i + 1 == stops.lastIndex }, penalty) }
                 catch (e: java.io.InterruptedIOException) { throw e }
                 catch (e: RoutingMemoryException) { throw e }
                 catch (e: IOException) { throw IOException("${label(i, stops.lastIndex)} → ${label(i + 1, stops.lastIndex)}: ${e.message}", e) }

@@ -40,6 +40,17 @@ class SavedRouteStoreTest {
         assertEquals(SavedTrack(points, listOf(points[1])), reopened.read(item.id))
     }
 
+    @Test fun automaticSplitSettingSurvivesSavingWithoutCreatingExtraWaypoints() {
+        val store = SavedRouteStore(dir)
+        store.save(candidate().copy(automaticStages = true), "Etapami", staged = true)
+        val saved = store.list().single()
+        assertTrue(saved.staged)
+        assertTrue(saved.automaticStages)
+        val restored = store.restore(saved, store.read(saved.id))
+        assertTrue(restored.automaticStages)
+        assertEquals(listOf(points[1]), restored.viaPoints)
+    }
+
     @Test fun repeatedNamesAreIndependentAndNewestComesFirst() {
         val store = SavedRouteStore(dir)
         val old = store.save(candidate(), "Trasa", 10)

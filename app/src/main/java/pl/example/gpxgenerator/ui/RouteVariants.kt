@@ -45,9 +45,8 @@ internal fun RouteVariants(active: RouteCandidate, model: GeneratorViewModel) {
             !model.isClearingCache.value && !model.isExportingWeb.value) {
             Text("Znajdź alternatywy")
         }
-    } else if (active.resourceWarning != null || active.stages.isNotEmpty()) {
-        Text(if (active.stages.isNotEmpty()) "Alternatywy są niedostępne w trybie etapowym."
-            else "Alternatywy są niedostępne ze względu na zużycie pamięci.",
+    } else if (active.resourceWarning != null) {
+        Text("Alternatywy są niedostępne ze względu na zużycie pamięci.",
             style = MaterialTheme.typography.bodySmall)
     }
 }

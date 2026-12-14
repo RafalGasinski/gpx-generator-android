@@ -22,7 +22,7 @@ Każdy wariant trzeba zapisać osobno.
 
 - **Trasa → Otwórz w aplikacji** pokazuje wykryte aplikacje z listy
   [NavAppDetector](../app/src/main/java/pl/example/gpxgenerator/routing/NavAppDetector.kt),
-  m.in. OsmAnd, DMD², Locus Map i Mapy.cz. Aplikacja przekazuje URI pliku
+  m.in. OsmAnd, Beeline, DMD², Locus Map i Mapy.cz. Aplikacja przekazuje URI pliku
   przez `FileProvider` z prawem odczytu i typem `application/gpx+xml`.
   Standardowo próbuje `ACTION_VIEW`, a przy braku odbiorcy tej akcji
   w wybranej aplikacji próbuje `ACTION_SEND`.
@@ -38,6 +38,22 @@ Każdy wariant trzeba zapisać osobno.
 nawiązać połączenie AIDL. Obliczanie trasy, porównanie wariantów i eksport
 GPX działają również bez tego połączenia. Dawne rozważania o AIDL dotyczyły
 [interfejsu OsmAnd](https://github.com/osmandapp/OsmAnd/blob/master/OsmAnd-api/src/net/osmand/aidlapi/IOsmAndAidlInterface.aidl).
+
+### Beeline i wskazówki skrętu
+
+Po zainstalowaniu [Beeline](https://play.google.com/store/apps/details?id=co.beeline)
+wybierz **Trasa → Otwórz w aplikacji → Beeline**. Generator przekazuje lokalny
+GPX aktywnego wariantu. W Beeline ustaw profil motocyklowy i podczas importu
+wybierz **Turn-by-turn**. Beeline dopasowuje ślad do swojej sieci dróg, więc
+przed jazdą porównaj przebieg z oryginałem, szczególnie na drogach bocznych.
+Tryb **Breadcrumb** zachowuje geometrię bez instrukcji skrętu.
+[Opis trybów importu](https://support.beeline.co/en/articles/11155912-gpx-import-modes-turn-by-turn-breadcrumb-and-waypoint)
+pozostawia wybór w Beeline. Skrót nie wymusza trybu ani rozpoczęcia nawigacji.
+
+[Instrukcja Beeline](https://support.beeline.co/en/articles/10570038-importing-and-exporting-gpx-routes)
+podaje limit GPX do 4 MB i długość poniżej 1500 km dla Turn-by-turn.
+Podział obliczeń na etapy nadal daje jeden plik. Jeśli import z przycisku
+nie działa, zapisz kopię GPX i w Beeline użyj **Plan ride → Options → Import GPX route**.
 
 ## Edytory WWW
 

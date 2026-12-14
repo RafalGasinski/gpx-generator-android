@@ -15,11 +15,14 @@ data class NavAppInfo(
 
 object NavAppDetector {
 
+    val BEELINE = NavAppInfo("co.beeline", "Beeline")
+
     val SUPPORTED_NAV_APPS = listOf(
         NavAppInfo("net.osmand", "OsmAnd", isOsmAnd = true),
         NavAppInfo("net.osmand.plus", "OsmAnd+", isOsmAnd = true),
         NavAppInfo("net.osmand.dev", "OsmAnd Dev", isOsmAnd = true),
         NavAppInfo("com.thorkracing.dmd2launcher", "DMD²"),
+        BEELINE,
         NavAppInfo("cz.seznam.mapy", "Mapy.cz"),
         NavAppInfo("de.kurviger.k3", "Kurviger K3"),
         NavAppInfo("de.kurviger.app", "Kurviger"),

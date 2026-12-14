@@ -56,7 +56,8 @@ data class RouteCandidate(
     val roadbookSuppressed: Boolean = false,
     val resourceConfirmationTimeMs: Long = 0,
     val savedGpx: SavedGpxOrigin? = null,
-    val alternativeRequest: AlternativeRequest? = null
+    val alternativeRequest: AlternativeRequest? = null,
+    val automaticStages: Boolean = false
 )
 
 object RouteCandidateGenerator {
@@ -72,12 +73,16 @@ object RouteCandidateGenerator {
         captureTraversals: Boolean = false,
         generateRoadbook: Boolean = false,
         staged: Boolean = false,
+        automaticStages: Boolean = staged && viaPoints.isEmpty(),
         startAnchor: RoadAnchor? = null,
         confirmResourceWarning: (RouteResourceAssessment) -> Boolean = { false },
         onProgress: (String) -> Unit = {}
     ): RouteCandidate = RouteMemoryBudget.run {
         if (staged) {
-            require(loopPlan == null && viaPoints.isNotEmpty()) { "Tryb etapowy wymaga punktów via i trasy otwartej." }
+            require(loopPlan == null && (automaticStages || viaPoints.isNotEmpty())) { "Wybierz automatyczny podział lub dodaj via." }
+            val targets = if (automaticStages)
+                AutomaticStages.plan(start, viaPoints, end, Runtime.getRuntime().maxMemory())
+            else (viaPoints + end).map { StageTarget(it) }
             require(startAnchor == null)
             val installed = offlinePacks?.map { file ->
                 val meta = RoadPackReader.inspect(file)
@@ -85,16 +90,31 @@ object RouteCandidateGenerator {
                     meta.bounds, meta.createdAt, meta.coveredBounds)
             }
             var stageRoadbook = generateRoadbook
-            return@run StagedRoutePlanner.generate(start, end, viaPoints, preferences, onProgress) { from, to, anchor, progress ->
-                val selected = installed?.let { RoadPackReader.selectFilesForBounds(it, RoadBounds.around(from, to)) }
-                generateRealRoadRoute(context, from, to, preferences, selected,
+            return@run StagedRoutePlanner.generatePlan(start, targets, preferences, onProgress, automaticStages) {
+                    from, target, anchor, canSplit, progress ->
+                val to = target.point
+                val area = target.boundsFrom(from, anchor?.through == true)
+                val selected = installed?.let { RoadPackReader.selectFilesForBounds(it, area) }
+                generateSingle(context, from, to, preferences, selected, area,
                     captureTraversals = captureTraversals, generateRoadbook = stageRoadbook,
-                    startAnchor = anchor, confirmResourceWarning = confirmResourceWarning, onProgress = progress).also {
+                    startAnchor = anchor, helperTarget = target.helper,
+                    confirmResourceWarning = if (canSplit) ({ false }) else confirmResourceWarning, onProgress = progress).also {
                     if (it.roadbookSuppressed) stageRoadbook = false
                 }
             }
         }
-        HeapMonitor().use { memory ->
+        val bounds = loopPlan?.bounds ?: RoadBounds.around(listOf(start) + viaPoints + end)
+        generateSingle(context, start, end, preferences, offlinePacks, bounds, captureTraversals, generateRoadbook,
+            startAnchor, false, confirmResourceWarning, onProgress, viaPoints, loopPlan)
+    }
+
+    private fun generateSingle(
+        context: Context, start: GeoPoint, end: GeoPoint, preferences: RoutePreferences,
+        offlinePacks: List<File>?, bounds: RoadBounds, captureTraversals: Boolean, generateRoadbook: Boolean,
+        startAnchor: RoadAnchor?, helperTarget: Boolean, confirmResourceWarning: (RouteResourceAssessment) -> Boolean,
+        onProgress: (String) -> Unit, viaPoints: List<GeoPoint> = emptyList(), loopPlan: LoopRoutePlanner.Plan? = null
+    ): RouteCandidate {
+        return HeapMonitor().use { memory ->
             val t0 = System.nanoTime()
             require(viaPoints.size <= ViaRoutePlanner.MAX_VIA_POINTS) { "Maksymalnie ${ViaRoutePlanner.MAX_VIA_POINTS} punktów via." }
             require(loopPlan == null || (loopPlan.start == start && viaPoints.isEmpty())) { "Pętla używa własnych punktów pomocniczych." }
@@ -103,9 +123,8 @@ object RouteCandidateGenerator {
                 context, start, preferences.allowSchengenCrossings)
             borderPolicy.validateStop(start, "Start")
             viaPoints.forEachIndexed { index, point -> borderPolicy.validateStop(point, "Via ${index + 1}") }
-            borderPolicy.validateStop(end, "Meta")
+            if (!helperTarget) borderPolicy.validateStop(end, "Meta")
             val borderPreparationMs = (System.nanoTime() - t0) / 1_000_000
-            val bounds = loopPlan?.bounds ?: RoadBounds.around(listOf(start) + viaPoints + end)
             memory.beginStage("Odczyt danych")
             val prepared = prepareGraph(context, bounds, preferences, offlinePacks, memory, onProgress, generateRoadbook, borderPolicy, confirmResourceWarning)
 
@@ -113,7 +132,9 @@ object RouteCandidateGenerator {
             memory.beginStage("Dopasowanie i routing")
             val collectEdges = captureTraversals || prepared.roadbookEnabled
             val loop = loopPlan?.let { LoopRoutePlanner.findPath(prepared.graph, it, captureTraversals = collectEdges, onProgress = onProgress) }
-            val roadRoute = loop?.route ?: ViaRoutePlanner.findPath(prepared.graph, start, end, viaPoints,
+            val roadRoute = if (helperTarget)
+                AutomaticStages.routeToHelper(prepared.graph, start, end, startAnchor, collectEdges, onProgress)
+            else loop?.route ?: ViaRoutePlanner.findPath(prepared.graph, start, end, viaPoints,
                 adaptStops = true, captureTraversals = collectEdges, onProgress = onProgress, startAnchor = startAnchor)
             val pathResult = roadRoute.path
             borderPolicy.validateRoute(pathResult.pathPoints)
@@ -179,8 +200,17 @@ object RouteCandidateGenerator {
     internal fun findAlternatives(context: Context, original: RouteCandidate,
                                   onProgress: (String) -> Unit): List<RouteCandidate> = RouteMemoryBudget.run {
         require(original.canFindAlternatives)
+        val withBook = original.roadbook != null
+        if (original.stages.isEmpty()) findOnGraph(context, original, withBook, false, onProgress)
+        else StagedAlternatives.find(original, onProgress) { leg, progress ->
+            findOnGraph(context, leg, withBook, true, progress)
+        }
+    }
+
+    private fun findOnGraph(context: Context, original: RouteCandidate, withBook: Boolean, stage: Boolean,
+                            onProgress: (String) -> Unit): List<RouteCandidate> {
         val request = requireNotNull(original.alternativeRequest)
-        HeapMonitor().use { memory ->
+        return HeapMonitor().use { memory ->
             val start = System.nanoTime()
             val policy = pl.example.gpxgenerator.borders.CountryBoundaryAssets.policy(
                 context, request.start, original.preferences.allowSchengenCrossings)
@@ -188,9 +218,9 @@ object RouteCandidateGenerator {
             memory.beginStage("Odczyt danych")
             // Reassess the new data before graph allocation. Neither warning level can be overridden here.
             val prepared = prepareGraph(context, request.bounds, original.preferences, request.offlinePacks, memory,
-                onProgress, original.roadbook != null, policy, { false })
+                onProgress, withBook, policy, { false })
             memory.beginStage("Alternatywy i roadbooki")
-            val choices = RouteAlternatives.find(prepared.graph, original, policy::validateRoute, onProgress)
+            val choices = RouteAlternatives.find(prepared.graph, original, policy::validateRoute, onProgress, stage, withBook)
             val heap = memory.finish()
             val end = System.nanoTime()
             choices.map { it.copy(fromCache = prepared.fromCache, heapUsage = heap,

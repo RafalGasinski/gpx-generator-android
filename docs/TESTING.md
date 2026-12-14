@@ -1503,7 +1503,7 @@ Zgłoszony na Nokii czarny prostokąt pojawiał się na wszystkich zakładkach i
 
 - Dla sterty 512 MiB sprawdź ostrzeżenie od 1 500 000 węzłów lub 160 000 dróg. Dopuszczone po potwierdzeniu są wartości do 1 924 347 węzłów i 212 770 dróg włącznie. Powyżej dowolnej granicy obowiązują etapy. Diagnostyka w zakładce Trasa pokazuje progi obliczone dla rzeczywistej sterty urządzenia.
 - Z zaznaczonym roadbookiem wybierz Wyznacz GPX mimo ryzyka. Wynik powinien zawierać ślad i ostrzeżenie, a roadbook być wyłączony. Czas wyniku pomija oczekiwanie na decyzję.
-- Wybierz Podziel na etapy. Aplikacja powinna wrócić do planowania z włączonym trybem Etapami. Bez via powstaje pusty pierwszy punkt; ustaw go przed generowaniem.
+- Wybierz Podziel na etapy. Aplikacja powinna wrócić do planowania z włączonym trybem Etapami. Bez via automatyczny podział pozwala od razu wyznaczyć trasę. Dotychczasowe via mają pozostać na miejscu.
 - Przy twardym odcięciu sprawdź brak przycisku kontynuacji generowania w całości. Zmniejsz etap, jeśli komunikat wskazuje jego numer. Sprawdź również za dużą pętlę.
 - Anuluj ostrzeżenie przyciskiem Wstecz i powtórz generowanie. Obróć telefon z otwartym dialogiem. Interfejs powinien wrócić do możliwości planowania lub zachować oczekiwanie na decyzję odpowiednio do działania.
 - Powtórz online i offline. Odczyt danych odbywa się przed kontrolą grafu; również przy dopuszczeniu trasy nadal możliwy jest OOM.
@@ -1556,5 +1556,18 @@ się śladów. Dla dowolnej trasy użytkownika brak propozycji jest poprawnym wy
 - Ponów wyszukiwanie. Zmień zakładkę i obróć ekran podczas zadania. Na mapie porównania powinno być widać wszystkie znalezione ślady. Wybierz kolejno B, C (jeśli dostępny) i A. Sprawdź kolor i dystans, roadbook, podgląd w Planerze oraz plik GPX zapisany lub udostępniony z każdego wariantu. Zapisany jest pojedynczy wybrany wariant. Po jego odczycie z Zapisanych nie proponujemy alternatyw.
 - Spróbuj edycji po wybraniu B. Anuluj ostrzeżenie i sprawdź, czy lista i zaznaczenie zostały zachowane. Potwierdzenie edycji ma usunąć wszystkie warianty z podglądu.
 - Sprawdź ręczne via na odcinku drogi. Warianty otwarte muszą mieć identyczne dopasowanie startu, mety i wszystkich via. Dla pętli ze Skawiny, 100 km na południe, porównaj różne automatyczne via, domknięcie i brak zawracania przy punktach pomocniczych. Bez zaznaczenia roadbooka żaden wariant nie powinien go mieć.
-- Przy braku innych dróg nie oczekuj sztucznych objazdów. Przy błędzie drugiego odczytu, w tym po utracie sieci bez cache, A pozostaje dostępna. Sprawdź brak przycisku w trybie etapowym i przy ostrzeżeniu o zasobach.
+- Przy braku innych dróg nie oczekuj sztucznych objazdów. Przy błędzie drugiego odczytu, w tym po utracie sieci bez cache, A pozostaje dostępna. Sprawdź brak przycisku przy ostrzeżeniu o zasobach, także na pojedynczym etapie.
 - Warianty B/C pokazują łączny czas i szczyt sterty wspólnego wyszukiwania. Zmierz osobno A i wyszukiwanie z tymi samymi ustawieniami na telefonie. Testy JVM na paczkach w `checkProductionRoadRouting` sprawdzają także przebieg po ponownym odczycie, granice PL i kompletność roadbooków.
+
+### Alternatywy etapowe i automatyczny podział
+
+1. Kraków–Kielce–Radom z ręcznym via w Kielcach i wyłączonym dodatkowym podziałem powinien dać dwa etapy. Porównaj A, B i C, jeśli są dostępne. Sprawdź identyczne położenie via i odrębne roadbooki.
+2. Usuń via i wybierz Kraków–Warszawa w trybie Etapami. Sprawdź liczbę automatycznych podziałów, jeden ciągły ślad i brak dodatkowych punktów Via w GPX i roadbooku.
+3. Na tej samej trasie dodaj Radom i zaznacz **Dziel też długie odcinki automatycznie**. Sprawdź, czy Radom jest jedynym via we wszystkich wariantach. Zapisz B, wczytaj i sprawdź punkty oraz tryb podziału w Planerze.
+4. Przerwij szukanie na późniejszym etapie. A powinna pozostać dostępna z kompletnym roadbookiem. Powtórz bez roadbooka. Zanotuj maksimum sterty, liczbę etapów i czas dla A oraz osobno dla wyszukiwania wariantów.
+5. Przy brakującej paczce sprawdź numer etapu i propozycję doboru map. Plik wspólny dla kilku etapów ma być liczony tylko raz.
+
+`StagedAlternativesTest` używa małych grafów bez sieci. `checkProductionRoadRouting`
+obejmuje wszystkie trzy scenariusze na lokalnych paczkach i sprawdza również
+kierunek przejazdu po obu stronach automatycznych łączeń. Liczba etapów i dystans
+mogą się zmieniać z limitem sterty, wydaniem map i położeniem pinezek.

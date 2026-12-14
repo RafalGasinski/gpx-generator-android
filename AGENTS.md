@@ -73,14 +73,21 @@ odpowiedzialności do istniejących obszarów, bez refaktoryzacji całego projek
   Nie przechowuj grafu w wyniku. Na odbudowanym grafie licz B/C kolejno,
   z dodatkowym kosztem wspólnych odcinków wyłącznie w wyszukiwaniu alternatyw.
   Nie zmieniaj wag trasy A. Dla pętli dobieraj inne punkty pomocnicze.
-  Zachowaj A przy błędzie i anulowaniu. Tylko świeży wynik na jednym grafie
-  w przedziale NORMAL pozwala szukać wariantów. Sprawdź próg także po odczycie.
+  Zachowaj A przy błędzie i anulowaniu. Warianty wymagają świeżego wyniku
+  i poziomu NORMAL na każdym etapie, również przy ponownym odczycie.
+  W trybie etapowym odbuduj graf raz na etap dla B i C. Podobieństwo
+  i długość porównuj na całych śladach, także przy wspólnym etapie.
   Jeśli A ma roadbook, każdy zaakceptowany wariant musi mieć własny kompletny
   roadbook. Zapis, eksport i podgląd dotyczą aktywnego wariantu.
 - Tryb etapowy tworzy osobny obszar i graf dla każdego etapu. Przekazuje dokładną
   projekcję końca na segment (`RoadAnchor`), a nie jedynie przybliżone współrzędne.
   Wynikiem jest jeden połączony GPX; błąd etapu nie daje pozornie kompletnej trasy.
   Przebieg może różnić się od wyniku na jednym wspólnym grafie.
+  Ręczne via są obowiązkowe. Bez via podział jest automatyczny, z via
+  dodatkowy podział jest opcjonalny. Pomocnicze łączenia są przelotowe
+  i stałe między wariantami. Nie wliczaj ich do pięciu via ani nie dodawaj
+  jako punktów GPX lub instrukcji Via. Przy dużej liczbie węzłów lub dróg
+  automat może podzielić bieżący odcinek jeszcze przed budową grafu.
 - Eksportuj właściwy ślad; nie dodawaj alternatywnej prostej start–meta, która
   bywała błędnie wyświetlana przez integracje.
 - Roadbook jest opcjonalny. Metadane skrzyżowań i historia przejazdu krawędzi

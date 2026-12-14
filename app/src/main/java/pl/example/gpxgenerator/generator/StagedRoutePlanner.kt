@@ -13,7 +13,9 @@ import java.io.IOException
 import java.io.InterruptedIOException
 
 data class RouteStageReport(val number: Int, val start: GeoPoint, val end: GeoPoint,
-    val executionTimeMs: Long, val heapUsage: HeapUsage?, val offlineDiagnostics: RoadPackReadStats?)
+    val executionTimeMs: Long, val heapUsage: HeapUsage?, val offlineDiagnostics: RoadPackReadStats?,
+    val helper: Boolean = false, val endPathIndex: Int = -1, val distanceKm: Double = 0.0,
+    val request: AlternativeRequest? = null)
 
 /** Only completed tracks and diagnostics survive a leg. Its graph stays inside generateLeg. */
 internal object StagedRoutePlanner {
@@ -21,7 +23,17 @@ internal object StagedRoutePlanner {
                  onProgress: (String) -> Unit = {},
                  generateLeg: (GeoPoint, GeoPoint, RoadAnchor?, (String) -> Unit) -> RouteCandidate): RouteCandidate {
         require(via.size in 1..ViaRoutePlanner.MAX_VIA_POINTS) { "Tryb etapowy wymaga od 1 do 5 punktów via." }
-        val stops = listOf(start) + via + end
+        return generatePlan(start, (via + end).map { StageTarget(it) }, preferences, onProgress) { from, target, anchor, _, progress ->
+            generateLeg(from, target.point, anchor, progress)
+        }
+    }
+
+    fun generatePlan(start: GeoPoint, targets: List<StageTarget>, preferences: RoutePreferences,
+                     onProgress: (String) -> Unit = {}, automatic: Boolean = false,
+                     generateLeg: (GeoPoint, StageTarget, RoadAnchor?, Boolean, (String) -> Unit) -> RouteCandidate): RouteCandidate {
+        require(targets.size in 1..AutomaticStages.MAX_STAGES && !targets.last().helper)
+        require(targets.count { !it.helper } <= ViaRoutePlanner.MAX_VIA_POINTS + 1)
+        val stops = targets.toMutableList()
         val started = System.nanoTime()
         return HeapMonitor().use { memory ->
             val points = ArrayList<GeoPoint>()
@@ -50,32 +62,41 @@ internal object StagedRoutePlanner {
             var offline: RoadPackReadStats? = null
             var allOffline = true
             var traversals: ArrayList<RouteTraversal>? = null
-            for (i in 0 until stops.lastIndex) {
+            while (reports.size < stops.size) {
+                val i = reports.size
+                val target = stops[i]
                 RouteMemoryBudget.check("rozpoczęcie etapu ${i + 1}")
-                val stage = "Etap ${i + 1}/${stops.lastIndex}"
+                val stage = "Etap ${i + 1}/${stops.size}"
                 memory.beginStage(stage)
                 val from = anchor?.point ?: start
+                val canSplit = automatic && stops.size < AutomaticStages.MAX_STAGES &&
+                    from.distanceTo(target.point) >= AutomaticStages.MIN_SPLIT_KM
                 val leg = try {
-                    generateLeg(from, stops[i + 1], anchor) { onProgress("$stage · $it") }
+                    generateLeg(from, target, anchor, canSplit) { onProgress("$stage · $it") }
                 } catch (e: InterruptedIOException) {
                     throw e
                 } catch (e: RoutingMemoryException) {
                     throw e
                 } catch (e: RouteResourcesException) {
+                    if (canSplit) {
+                        onProgress("$stage · Zbyt dużo danych, dzielę odcinek na pół…")
+                        stops.add(i, AutomaticStages.between(from, target.point, 0.5))
+                        continue
+                    }
                     throw RouteResourcesException(e.assessment, stage)
                 } catch (e: MissingRoadPackCoverage) {
-                    throw MissingRoadPackCoverage("$stage · ${e.message}")
+                    throw MissingRoadPackCoverage("$stage · ${e.message}", target.boundsFrom(from, anchor?.through == true))
                 } catch (e: IOException) {
                     throw IOException("$stage · ${e.message}", e)
                 }
                 if (leg.roadPoints.isEmpty()) throw IOException("$stage · Brak śladu.")
                 if (points.isNotEmpty() && points.last() != leg.roadPoints.first()) {
-                    throw IOException("$stage · Brak ciągłości przy Via $i. Przesuń punkt via.")
+                    throw IOException("$stage · Brak ciągłości na łączeniu etapów. Przesuń punkt via.")
                 }
-                val lastLeg = i == stops.lastIndex - 1
+                val lastLeg = i == stops.lastIndex
                 val nextAnchor = leg.endAnchor
                 if (!lastLeg && (nextAnchor == null || nextAnchor.point != leg.roadPoints.last())) {
-                    throw IOException("$stage · Nie udało się ustalić wspólnej drogi dla Via ${i + 1}.")
+                    throw IOException("$stage · Nie udało się ustalić wspólnej drogi dla kolejnego etapu.")
                 }
                 val pathOffset = if (points.isEmpty()) 0 else points.lastIndex
                 RouteMemoryBudget.check("łączenie śladów etapów", (points.size.toLong() + leg.roadPoints.size) * 8 + 64)
@@ -86,26 +107,29 @@ internal object StagedRoutePlanner {
                 }
                 leg.roadbook?.let { book ->
                     warnings.addAll(book.warnings)
-                    if (i > 0 && book.instructions.firstOrNull()?.surfaceNotice == SurfaceNotice.START_UNPAVED && notes.isNotEmpty()) {
+                    if (i > 0 && !stops[i - 1].helper && book.instructions.firstOrNull()?.surfaceNotice == SurfaceNotice.START_UNPAVED && notes.isNotEmpty()) {
                         notes[notes.lastIndex] = notes.last().copy(surfaceNotice = SurfaceNotice.ENTER_UNPAVED)
                     }
                     for (note in book.instructions) {
                         if (i > 0 && note.maneuver == RoadbookManeuver.START) continue
                         val isVia = !lastLeg && note.maneuver == RoadbookManeuver.FINISH
+                        // A helper is in the middle of the same directed segment on both graphs.
+                        if (isVia && target.helper) continue
                         val km = distance + note.distanceKm
                         notes.add(note.copy(number = notes.size + 1, pathIndex = pathOffset + note.pathIndex,
                             distanceKm = km, distanceFromPreviousKm = km - (notes.lastOrNull()?.distanceKm ?: 0.0),
                             maneuver = if (isVia) RoadbookManeuver.VIA else note.maneuver,
-                            viaNumbers = if (isVia) listOf(i + 1) else emptyList()))
+                            viaNumbers = if (isVia) listOf(snappedVia.size + 1) else emptyList()))
                     }
                 }
                 resourceWarning = resourceWarning ?: leg.resourceWarning
                 roadbookSuppressed = roadbookSuppressed || leg.roadbookSuppressed
-                reports.add(RouteStageReport(i + 1, leg.start, leg.end, leg.executionTimeMs, leg.heapUsage, leg.offlineDiagnostics))
+                reports.add(RouteStageReport(i + 1, leg.start, leg.end, leg.executionTimeMs, leg.heapUsage, leg.offlineDiagnostics,
+                    target.helper, points.lastIndex, leg.estimatedDistanceKm, leg.alternativeRequest))
                 if (i == 0) startSnap = leg.startSnapDistanceKm
-                if (!lastLeg) {
+                if (!lastLeg && !target.helper) {
                     snappedVia.add(leg.end)
-                    viaDistances.add(stops[i + 1].distanceTo(leg.end))
+                    viaDistances.add(target.point.distanceTo(leg.end))
                 }
                 anchor = nextAnchor
                 endSnap = leg.endSnapDistanceKm
@@ -136,7 +160,7 @@ internal object StagedRoutePlanner {
                 roadbookTimeMs = roadbookMs, borderPreparationTimeMs = borderMs,
                 graphAreaInsideBorders = insideBorders, endAnchor = anchor, stages = reports,
                 resourceWarning = resourceWarning, roadbookSuppressed = roadbookSuppressed,
-                resourceConfirmationTimeMs = confirmationMs)
+                resourceConfirmationTimeMs = confirmationMs, automaticStages = automatic)
         }
     }
 

@@ -711,14 +711,16 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                                     "via: $vias; meta: ${finalEnd.latitude}, ${finalEnd.longitude}; szuter: ${prefs.allowGravel}; Schengen: ${prefs.allowSchengenCrossings}" +
                                     (loopPlan?.let { "; pętla: ${it.targetKm} km; kierunek: ${it.bearing}°" } ?: "")
 
-                                val staged = model.stagedRouting.value && vias.isNotEmpty() && loopPlan == null
-                                requestDetails += "; etapami: $staged"
+                                val staged = model.stagedRouting.value && loopPlan == null
+                                val automatic = staged && model.automaticStages
+                                requestDetails += "; etapami: $staged, automatyczny podział: $automatic"
                                 val candidate = kotlinx.coroutines.runInterruptible(Dispatchers.IO) {
                                     RouteCandidateGenerator.generateRealRoadRoute(applicationContext, finalStart, finalEnd, prefs,
                                         offlinePacks = if (model.useOfflineRoads.value && staged) model.offlinePacks.value.map { it.file }
                                         else if (model.useOfflineRoads.value) pl.example.gpxgenerator.offline.packs.RoadPackReader.selectFilesForBounds(
                                             model.offlinePacks.value, loopPlan?.bounds ?: pl.example.gpxgenerator.network.RoadBounds.around(listOf(finalStart) + vias + finalEnd)) else null,
                                         viaPoints = vias, loopPlan = loopPlan, generateRoadbook = includeRoadbook, staged = staged,
+                                        automaticStages = automatic,
                                         confirmResourceWarning = { assessment ->
                                             when (kotlinx.coroutines.runBlocking { model.confirmResourceUsage(assessment, model.generateRoadbook.value) }) {
                                                 RouteResourceChoice.GENERATE_GPX -> true
@@ -771,6 +773,7 @@ private fun RoutePlannerTab(model: GeneratorViewModel) {
                                     model.resourceLimit.value = err
                                 }
                                 if (err is pl.example.gpxgenerator.offline.packs.MissingRoadPackCoverage) {
+                                    model.missingStageArea.value = err.area
                                     model.showRoutePackSuggestion.value = true
                                     model.selectedTab.value = GeneratorTab.MAPS
                                 }

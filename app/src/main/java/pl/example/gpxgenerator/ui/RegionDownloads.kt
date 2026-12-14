@@ -9,6 +9,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 import pl.example.gpxgenerator.generator.LoopRoutePlanner
+import pl.example.gpxgenerator.generator.AutomaticStages
+import pl.example.gpxgenerator.generator.StageTarget
 import pl.example.gpxgenerator.network.RoadBounds
 import pl.example.gpxgenerator.GeneratorViewModel
 import pl.example.gpxgenerator.borders.CountryBoundaryAssets
@@ -187,11 +189,20 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
         if (model.loopMode.value) {
             val distance = model.loopDistance.value.trim().replace(',', '.').toDoubleOrNull()
                 ?: throw IllegalArgumentException("Wpisz długość pętli.")
-            LoopRoutePlanner.plan(start,distance,model.loopBearing.value).bounds
+            listOf(LoopRoutePlanner.plan(start,distance,model.loopBearing.value).bounds)
         } else {
             val end = requireNotNull(model.endPoint.value) { "Wybierz punkt końcowy na mapie lub z wyników wyszukiwania." }
             val via = model.viaPoints.value.mapIndexed { i,point -> requireNotNull(point.point) { "Ustaw Via ${i+1}." } }
-            RoadBounds.around(listOf(start)+via+end)
+            if (model.stagedRouting.value) {
+                val targets = if (model.automaticStages)
+                    AutomaticStages.plan(start, via, end, Runtime.getRuntime().maxMemory())
+                else (via + end).map { StageTarget(it) }
+                val estimates = targets.mapIndexed { i, target ->
+                    val previous = targets.getOrNull(i - 1)
+                    target.boundsFrom(previous?.point ?: start, previous?.helper == true)
+                }
+                (estimates + listOfNotNull(model.missingStageArea.value)).distinct()
+            } else listOf(RoadBounds.around(listOf(start)+via+end))
         }
     }
 
@@ -212,9 +223,9 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
             suggestion = withContext(Dispatchers.IO) {
                 runCatching {
                     val areas = installed.flatMap { it.coveredBounds }
-                    val policy = if (RoadPackReader.covers(bounds, areas)) null
+                    val policy = if (bounds.all { RoadPackReader.covers(it, areas) }) null
                         else CountryBoundaryAssets.policy(app, start, schengen)
-                    RoadPackSelector.select(bounds, catalog, installedIds, areas, policy)
+                    RoadPackSelector.selectAreas(bounds, catalog, installedIds, areas, policy)
                 }
             }
         }
@@ -255,7 +266,9 @@ fun RegionDownloads(model: GeneratorViewModel, store: RoadPackStore,
             else if (selection == null) Text("Sprawdzanie pokrycia trasy…", style = MaterialTheme.typography.bodySmall)
             else {
                 when {
-                    selection.installedCoverage -> Text("Masz dane dla całego obszaru tej trasy.",style = MaterialTheme.typography.bodySmall)
+                    selection.installedCoverage -> Text(if (model.stagedRouting.value && !model.loopMode.value)
+                        "Masz dane dla planowanych etapów. Dopasowanie do dróg może zmienić potrzebny obszar."
+                        else "Masz dane dla całego obszaru tej trasy.", style = MaterialTheme.typography.bodySmall)
                     catalog == null -> Unit
                     !selection.availableCoverage -> Text("Katalog nie obejmuje całego obszaru tej trasy. Zmień punkty lub wybierz Overpass.",
                         style = MaterialTheme.typography.bodySmall,color = MaterialTheme.colorScheme.error)

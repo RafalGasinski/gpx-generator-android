@@ -18,6 +18,19 @@ data class RoutePackSelection(
 }
 
 object RoadPackSelector {
+    /** Check each stage separately. Empty space between stages does not need map files. */
+    fun selectAreas(areas: List<RoadBounds>, catalog: RoadPackCatalog?, installedIds: Set<String>,
+                    installed: List<RoadBounds>, policy: SchengenBorderPolicy?): RoutePackSelection {
+        require(areas.isNotEmpty())
+        val selections = areas.map { select(it, catalog, installedIds, installed, policy) }
+        if (selections.size == 1) return selections.single()
+        val envelope = RoadBounds(areas.minOf { it.minLat }, areas.minOf { it.minLon },
+            areas.maxOf { it.maxLat }, areas.maxOf { it.maxLon })
+        return RoutePackSelection(envelope, selections.flatMap { it.relevant }.distinctBy { it.id },
+            selections.flatMap { it.missing }.distinctBy { it.id },
+            selections.all { it.installedCoverage }, selections.all { it.availableCoverage })
+    }
+
     fun select(query: RoadBounds, catalog: RoadPackCatalog?, installedIds: Set<String>,
                otherInstalledBounds: List<RoadBounds> = emptyList(), borderPolicy: SchengenBorderPolicy? = null): RoutePackSelection {
         require(query.minLat.isFinite() && query.maxLat.isFinite() && query.minLon.isFinite() && query.maxLon.isFinite())

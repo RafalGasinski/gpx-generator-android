@@ -19,8 +19,10 @@ data class AlternativeRequest(
 )
 
 internal val RouteCandidate.canFindAlternatives: Boolean
-    get() = alternativeRequest != null && savedGpx == null && stages.isEmpty() &&
-        resourceWarning == null && !roadbookSuppressed && estimatedDistanceKm > 0
+    get() = savedGpx == null && resourceWarning == null && !roadbookSuppressed && estimatedDistanceKm > 0 &&
+        if (stages.isEmpty()) alternativeRequest != null
+        else stages.all { it.request?.anchors?.size == 2 && it.endPathIndex in roadPoints.indices } &&
+            stages.last().endPathIndex == roadPoints.lastIndex
 
 /** Index only the track. Lookups in A* don't allocate a pair for every edge of the graph. */
 internal class TrackSegments(points: List<GeoPoint>) {
@@ -57,14 +59,14 @@ internal class TrackSegments(points: List<GeoPoint>) {
 }
 
 internal object RouteAlternatives {
-    private const val MAX_OVERLAP = 0.70
-    private const val MAX_LENGTH_RATIO = 1.30
+    const val MAX_OVERLAP = 0.70
+    const val MAX_LENGTH_RATIO = 1.30
 
     fun find(graph: OsmRoadGraph, original: RouteCandidate, validate: (List<GeoPoint>) -> Unit,
-             onProgress: (String) -> Unit = {}): List<RouteCandidate> {
-        require(original.canFindAlternatives)
+             onProgress: (String) -> Unit = {}, stage: Boolean = false,
+             withBook: Boolean = original.roadbook != null): List<RouteCandidate> {
+        require(original.canFindAlternatives || (stage && original.estimatedDistanceKm == 0.0))
         val request = requireNotNull(original.alternativeRequest)
-        val withBook = original.roadbook != null
         val used = mutableListOf(TrackSegments(original.roadPoints))
         val found = ArrayList<RouteCandidate>(2)
 
@@ -72,8 +74,11 @@ internal object RouteAlternatives {
             val path = route.path
             val points = path.pathPoints
             if (points.first() != original.start || points.last() != original.end ||
-                (request.loop == null && route.viaPoints != original.viaPoints) ||
-                path.totalDistanceKm > original.estimatedDistanceKm * MAX_LENGTH_RATIO ||
+                (request.loop == null && route.viaPoints != original.viaPoints)) return false
+            // A bridge or an entire compulsory leg may be shared. Filter assembled tracks later.
+            if (stage) {
+                if (found.any { it.roadPoints == points }) return false
+            } else if (path.totalDistanceKm > original.estimatedDistanceKm * MAX_LENGTH_RATIO ||
                 used.any { it.overlap(points) > MAX_OVERLAP }) return false
             validate(points)
             RouteMemoryBudget.check("przygotowanie wariantu", points.size * 80L)
@@ -87,7 +92,7 @@ internal object RouteAlternatives {
                 startSnapDistanceKm = original.startSnapDistanceKm, endSnapDistanceKm = original.endSnapDistanceKm,
                 viaPoints = route.viaPoints, viaSnapDistancesKm = if (request.loop == null) original.viaSnapDistancesKm else route.viaSnapDistancesKm,
                 loopTargetKm = original.loopTargetKm, loopRepeatedFraction = repeated,
-                roadbook = book, roadbookTimeMs = if (withBook) (System.nanoTime() - started) / 1_000_000 else 0))
+                endAnchor = route.endAnchor, roadbook = book, roadbookTimeMs = if (withBook) (System.nanoTime() - started) / 1_000_000 else 0))
             if (found.size == 2) return true
             used.add(TrackSegments(points))
             return false
@@ -108,6 +113,6 @@ internal object RouteAlternatives {
                 if (consider(ViaRoutePlanner.findAlternative(graph, request.anchors, penalty, withBook))) break
             }
         }
-        return found
+        return if (stage) found.sortedBy { used.first().overlap(it.roadPoints) } else found
     }
 }

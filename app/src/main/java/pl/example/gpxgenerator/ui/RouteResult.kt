@@ -11,7 +11,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import pl.example.gpxgenerator.GeneratorViewModel
 import pl.example.gpxgenerator.SavedRoutesViewModel
 import pl.example.gpxgenerator.generator.RouteCandidate
@@ -23,7 +25,7 @@ import pl.example.gpxgenerator.routing.*
 internal fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, appsList: List<NavAppInfo>,
                          saved: SavedRoutesViewModel) {
     val context = LocalContext.current
-    val scope = model.taskScope
+    val scope = rememberCoroutineScope()
     var isError by model.isError
     var statusMessage by model.statusMessage
 
@@ -35,11 +37,54 @@ internal fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, a
         style = MaterialTheme.typography.bodySmall)
     candidate.savedGpx?.let { Text(it.name, style = MaterialTheme.typography.titleLarge) }
     Text("%.1f km".format(candidate.estimatedDistanceKm), style = MaterialTheme.typography.headlineMedium)
+    if (candidate.stages.isNotEmpty()) {
+        val helpers = candidate.stages.count { it.helper }
+        Text("Etapy ${candidate.stages.size}  ·  Via ${candidate.viaPoints.size}  ·  Automatyczne podziały $helpers",
+            style = MaterialTheme.typography.bodySmall)
+    }
     RouteVariants(candidate, model)
     if (model.isLoading.value) return
     if (candidate.savedGpx == null) SaveRouteButton(candidate, model, saved)
     else Text("Wczytano z zapisanych · ${candidate.trackPointCount} pkt GPX", style = MaterialTheme.typography.bodyMedium)
     candidate.roadbook?.let { RoadbookPreview(it) }
+    var preparingGpx by remember { mutableStateOf(false) }
+    fun openGpx(app: NavAppInfo?) {
+        if (preparingGpx) return
+        preparingGpx = true
+        scope.launch {
+            try {
+                val uri = withContext(Dispatchers.IO) {
+                    GpxExporter.saveGpxFile(context, candidate).second
+                }
+                if (model.currentCandidate.value !== candidate) return@launch
+                when {
+                    app == null -> {
+                        GpxExporter.shareGpxFile(context, uri)
+                        Toast.makeText(context, "Zapisano plik GPX do udostępnienia.", Toast.LENGTH_SHORT).show()
+                    }
+                    app.isOsmAnd && app == appsList.firstOrNull() -> {
+                        val req = RouteRequest(start = candidate.start, end = candidate.end,
+                            intermediates = candidate.viaPoints, profile = "motorcycle")
+                        val res = OsmAndHelper.handoffRoute(context, req, uri)
+                        isError = res is RouteHandoffResult.Failed
+                        statusMessage = when (res) {
+                            is RouteHandoffResult.Success -> res.message
+                            is RouteHandoffResult.Failed -> res.reason
+                        }
+                    }
+                    else -> {
+                        val msg = NavAppDetector.openInApp(context, app, uri)
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (e: java.io.IOException) {
+                Toast.makeText(context, "Nie udało się przygotować pliku GPX.", Toast.LENGTH_LONG).show()
+            } finally {
+                preparingGpx = false
+            }
+        }
+    }
+
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (appsList.isNotEmpty()) {
@@ -53,33 +98,8 @@ internal fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, a
                 val otherApps = appsList.drop(1)
 
                 Button(
-                    onClick = {
-                        val (_, uri) = GpxExporter.saveGpxFile(context, candidate)
-                        if (primaryApp.isOsmAnd) {
-                            scope.launch {
-                                val req = RouteRequest(
-                                    start = candidate.start,
-                                    end = candidate.end,
-                                    intermediates = candidate.viaPoints,
-                                    profile = "motorcycle"
-                                )
-                                val res = OsmAndHelper.handoffRoute(context, req, uri)
-                                when (res) {
-                                    is RouteHandoffResult.Success -> {
-                                        isError = false
-                                        statusMessage = res.message
-                                    }
-                                    is RouteHandoffResult.Failed -> {
-                                        isError = true
-                                        statusMessage = res.reason
-                                    }
-                                }
-                            }
-                        } else {
-                            val msg = NavAppDetector.openInApp(context, primaryApp, uri)
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        }
-                    },
+                    onClick = { openGpx(primaryApp) },
+                    enabled = !preparingGpx,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Otwórz w ${primaryApp.displayName}")
@@ -92,17 +112,20 @@ internal fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, a
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         otherApps.forEach { app ->
-                            OutlinedButton(
-                                onClick = {
-                                    val (_, uri) = GpxExporter.saveGpxFile(context, candidate)
-                                    val msg = NavAppDetector.openInApp(context, app, uri)
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            ) {
+                            OutlinedButton(onClick = { openGpx(app) }, enabled = !preparingGpx) {
                                 Text(app.displayName)
                             }
                         }
                     }
+                }
+                if (NavAppDetector.BEELINE in appsList) {
+                    val tooLong = candidate.estimatedDistanceKm >= 1500.0
+                    Text(
+                        text = if (tooLong) "Beeline wymaga trasy krótszej niż 1500 km w trybie Turn-by-turn."
+                            else "W Beeline wybierz Turn-by-turn, aby otrzymać wskazówki skrętu. Sprawdź przebieg po imporcie. Limit GPX to 4 MB.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (tooLong) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -114,11 +137,8 @@ internal fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, a
 
             // Uniwersalny Przycisk Udostępniania GPX
             OutlinedButton(
-                onClick = {
-                    val (_, uri) = GpxExporter.saveGpxFile(context, candidate)
-                    GpxExporter.shareGpxFile(context, uri)
-                    Toast.makeText(context, "Zapisano plik GPX do udostępnienia.", Toast.LENGTH_SHORT).show()
-                },
+                onClick = { openGpx(null) },
+                enabled = !preparingGpx,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Udostępnij plik GPX")

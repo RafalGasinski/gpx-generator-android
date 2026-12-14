@@ -9,7 +9,8 @@ kolejność przyjęcia propozycji. Litera nie określa długości ani jakości t
 | Stan wyniku | Zachowanie aplikacji |
 | --- | --- |
 | Świeżo wyznaczona trasa otwarta w trybie Całość, także z via, lub pętla | Wyszukiwanie jest dostępne dla dodatniego dystansu przy zwykłym obciążeniu pamięci. |
-| Tryb Etapami lub ostrzeżenie o zasobach | Przycisk zastępuje informacja o ograniczeniu. |
+| Świeża trasa w trybie Etapami | Wszystkie etapy muszą mieć zwykłe obciążenie i zachowane dane do ponownego odczytu. |
+| Ostrzeżenie o zasobach na choćby jednym etapie | Przycisk zastępuje informacja o ograniczeniu. |
 | Wczytany zapis | Aby porównać warianty, trzeba ponownie wyznaczyć trasę w Planerze. Zapis nie zawiera pierwotnego zapytania do źródła dróg. |
 | Anulowanie lub błąd | A i jej roadbook pozostają dostępne. Wyszukiwanie można ponowić. |
 | Wyszukiwanie zakończone bez propozycji | Pozostaje A i komunikat o braku wystarczająco różnych dróg. Aby ponowić zakończone wyszukiwanie, wyznacz trasę od nowa. |
@@ -29,7 +30,7 @@ W przypadku pętli na mapie zmieniają się też punkty pomocnicze.
    zbudować graf dla alternatyw. Próg zależy od limitu sterty telefonu.
    W trybie online brak danych w pamięci podręcznej może oznaczać nowe
    zapytanie do Overpass.
-3. Kolejne próby korzystają z jednego odbudowanego grafu. Obowiązują te same
+3. Kolejne próby korzystają z jednego odbudowanego grafu na każdy obszar. Obowiązują te same
    reguły dostępu, kierunków, nawierzchni i [granic](BORDERS.md).
    Aplikacja sprawdza również przebieg zaakceptowanego śladu względem granic.
 4. Jeżeli A ma roadbook, każda zaakceptowana propozycja otrzymuje własne
@@ -48,6 +49,50 @@ przez 1,45, 1,85 i 2,4. Najpierw uwzględnia ślad A, a po przyjęciu B oba
 ślady. Mnożnik działa tylko przy wyborze drogi. Dystans GPX i kilometraż
 roadbooka pozostają odległościami wzdłuż śladu. Wspólny odcinek, na przykład
 jedyny most, pozostaje przejezdny.
+
+### Etapy trasy otwartej
+
+W Planerze wybierz **Etapami**. Każdy tryb daje jeden ciągły ślad GPX.
+
+| Punkty w Planerze | Miejsca podziału |
+| --- | --- |
+| Bez via | Aplikacja sama wybiera łączenia na drogach. |
+| Ręczne via | Domyślnie każdy odcinek między kolejnymi punktami ma własny graf. |
+| Via i **Dziel też długie odcinki automatycznie** | Wszystkie ręczne via zostają w kolejności użytkownika. Na długich lub gęstych odcinkach aplikacja może wstawić dodatkowe łączenia. |
+
+Wstępny podział bierze pod uwagę odległość w linii prostej i limit sterty.
+Przy 512 MiB cel to maksymalnie 90 km, przy 256 MiB około 64 km.
+Bez via od 20 km powstają co najmniej dwa etapy. Krótsza trasa może
+pozostać jednym etapem. Po odczycie nadal obowiązują progi węzłów i dróg.
+Przy ostrzeżeniu lub przekroczeniu limitu automat ponawia próbę po podziale
+bieżącego odcinka na pół, o ile ma on przynajmniej 20 km i całość nie przekroczy
+24 etapów. Dalej obowiązują zwykłe ograniczenia zasobów. Odczyt przed podziałem
+może zwiększyć czas i transfer. Łączny czas uwzględnia próby, statystyki odczytu
+są sumą ukończonych etapów.
+
+[Automat](../app/src/main/java/pl/example/gpxgenerator/generator/AutomaticStages.kt)
+szuka w pobliżu planowanego podziału odcinka zgodnego z kierunkiem jazdy.
+Sprawdza do czterech kandydatów w promieniu około 4 km od wyliczonego miejsca.
+Przy ponawianiu daje pierwszeństwo drogom oddalonym o co najmniej 750 m od
+wcześniej sprawdzonych miejsc.
+Na etapie z takim łączeniem poszerza zbyt wąski obszar, aby zostawić miejsce
+na objazd. Jeśli nie ma przejazdu, można wskazać ręczne via, np. przy moście.
+Dobór map szacuje obszary etapów i uwzględnia zgłoszony brak pokrycia.
+Nie pobiera niczego bez decyzji użytkownika.
+
+Łączenie leży wewnątrz skierowanego segmentu i zachowuje kierunek na obu
+grafach. Nie zużywa limitu via, nie dodaje pinezki ani kratki w roadbooku.
+Ręczne via nadal mogą wymagać zawrócenia. Po zapisaniu śladu aplikacja
+pamięta tryb podziału. Ponowne wyznaczenie może wybrać inne drogi.
+
+[Wyszukiwanie etapowe](../app/src/main/java/pl/example/gpxgenerator/generator/StagedAlternatives.kt)
+zachowuje w B i C wszystkie miejsca łączenia z A. Każdy graf odtwarza raz
+i oblicza na nim do dwóch przebiegów odcinka. Do następnego etapu przenosi
+ślady, instrukcje i dane diagnostyczne. Sprawdza do czterech zestawień
+odcinków, w tym naprzemiennych. Limity długości i pokrywania dotyczą całych
+tras, więc fragment poprowadzony jedyną dostępną drogą może być wspólny.
+Błąd lub ostrzeżenie przy odtwarzaniu etapu przerywa całe wyszukiwanie.
+A pozostaje dostępna.
 
 ### Pętla
 

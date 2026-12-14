@@ -1243,3 +1243,28 @@ nieutwardzonych. To test JVM, nie pomiar pamięci telefonu.
 | Skawina (49.9752, 19.8287), S, 100 km | 101,1 km | 91,4 km | 86,3 km | 36,1%, 37,4%, 21,0% |
 
 - Przeszło 398 testów JVM, 4 testy produkcyjne na wydaniu `pl-2026-11-30-r01` i assembleDebug. APK skopiowano do `paczki-testowe/app-debug.apk`. Na tymczasowym emulatorze API 37 w trybie samolotowym z paczką Beskidów potwierdzono porównanie A/B/C, wybór B i zapis GPX z roadbookiem. Po restarcie odczytano B (100,4 km, 118 instrukcji). Wykryto i poprawiono błędne zgłaszanie przerwania odczytu paczki jako awarii po kliknięciu Anuluj. Powtórka potwierdziła poprawny komunikat i zachowanie A (100,6 km, 63 instrukcje). Brak testu na fizycznym telefonie i z publicznym Overpass.
+
+## Alternatywy etapowe i podział automatyczny (2026-12-14)
+
+- Wdrożono wyszukiwanie B i C również w trybie Etapami. Bez via Planer dobiera miejsca podziału, z ręcznymi via dodatkowy podział jest opcją. Po wybraniu etapów w dialogu zasobów Planer włącza automat i zachowuje dotychczasowe via. Zapisany ślad pamięta ustawienie automatu.
+- Limit pięciu via dotyczy punktów użytkownika. Wstępny cel automatu to 90 km w linii prostej przy 512 MiB i około 64 km przy 256 MiB. Przy co najmniej 20 km i braku via powstają minimum dwa etapy. Po odczycie poziom WARNING lub REQUIRE_STAGES powoduje próbę dodatkowego podziału bieżącego odcinka przed budową grafu. Granice tej heurystyki to 20 km i maksymalnie 24 etapy. Progi RouteResourcePolicy pozostają bez zmian. Czas całkowity obejmuje również odrzucone próby odczytu, liczniki danych dotyczą ukończonych etapów.
+- Przelotowe łączenie jest środkiem skierowanego segmentu dostępnego w grafie. Pomijamy je w numeracji via, punktach GPX i kratkach roadbooka. Ślad zachowuje geometrię. Dobór map uwzględnia obszary etapów i ewentualny rzeczywisty brak pokrycia, bez automatycznego pobrania.
+- Dla B i C przyjęto te same łączenia co w A i jeden ponowny odczyt na etap. Etapy mogą mieć wspólne przebiegi. Porównanie całych śladów nadal wymaga maksymalnie 70% pokrycia i długości do 130% A. Błąd, anulowanie, brak pełnego roadbooka lub ostrzeżenie przy odtwarzaniu etapu nie zastępują A częściowymi wariantami. Szczegóły w [opisie alternatyw](ALTERNATIVES.md).
+- Testy ujawniły zawracanie na sąsiednim węźle pomimo prawidłowego kierunku na samym łączeniu. Przy automatycznym podziale wykluczono przejazd tym samym segmentem wstecz przed i po łączeniu. Ręczne via zachowują możliwość zawrócenia.
+- Dla wariantu przez Radom wąski obszar wzdłuż południka nie pozwalał znaleźć połączenia. Poszerzenie krótszej osi obszaru przy automatycznym łączeniu rozwiązało problem. Przy 512 MiB na drodze do Warszawy trzy bliskie kandydatury były nieosiągalne. Automat sprawdza do czterech lokalizacji na tym samym grafie, preferując kolejne miejsca odległe o co najmniej 750 m od poprzednich.
+
+Wyniki testu na JVM z limitem 512 MiB, lokalne paczki `pl-2026-11-30-r01`, bez szutru, w granicach Polski, z roadbookami. Liczby w nawiasach oznaczają liczbę instrukcji. Odczyt i routing działają na komputerze. To nie jest pomiar sterty Androida.
+
+| Przebieg | Etapy | A | B | C |
+| --- | ---: | ---: | ---: | ---: |
+| Kraków–Kielce–Radom, ręczne Kielce | 2 | 232,8 km (171) | 250,6 km (200) | 248,2 km (209) |
+| Kraków–Warszawa, automatycznie | 3 | 347,5 km (256) | 392,8 km (318) | 356,5 km (321) |
+| Kraków–Radom–Warszawa, ręczny Radom i automatyczny podział | 4 | 352,7 km (283) | 405,5 km (351) | 372,3 km (338) |
+
+Weryfikacja offline obejmowała 408 pomyślnych testów jednostkowych JVM, 5 testów produkcyjnych przy limicie 256 MiB oraz dodatkową powtórkę scenariuszy etapowych z limitem 512 MiB. Przy 256 MiB obie trasy do Warszawy wymagały po pięć etapów i również miały trzy warianty. Zbudowano APK i porównano kopię w `paczki-testowe/app-debug.apk`. Pozostają testy na telefonie, w tym czas, RAM, UI i publiczne Overpass.
+
+## Eksport do Beeline (2026-12-14)
+
+- Wdrożono skrót do pakietu `co.beeline` w zakładce Trasa. Przekazuje GPX aktywnego wariantu przez FileProvider. Wspólne przygotowanie pliku do otwarcia w aplikacji lub udostępnienia odbywa się poza wątkiem UI.
+- Preferowany tryb to Turn-by-turn. Użytkownik wybiera go w Beeline. W dokumentacji importu nie znaleziono parametru wymuszającego tryb. UI przypomina o limicie pliku 4 MB i ostrzega od 1500 km. [Szczegóły integracji](INTEGRATION_NOTES.md#beeline-i-wskazówki-skrętu).
+- Przeszło 409 testów JVM i assembleDebug. Sprawdzono deklarację pakietu w gotowym APK. Użytkownik potwierdził poprawny import GPX do Beeline. Nie weryfikowano osobno zgodności przebiegu po dopasowaniu do dróg w trybie Turn-by-turn.

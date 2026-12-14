@@ -34,7 +34,9 @@ object AStarRouter {
         extraEdges: Map<Long, List<OsmGraphEdge>> = emptyMap(),
         captureTraversals: Boolean = false,
         sourceEdges: Map<OsmGraphEdge, OsmGraphEdge> = emptyMap(),
-        penalty: SegmentPenalty? = null
+        penalty: SegmentPenalty? = null,
+        throughStart: RoadAnchor? = null,
+        throughEnd: RoadAnchor? = null
     ): AStarResult? {
         val targetPoint = extraNodes[endNodeId] ?: graph.nodes[endNodeId] ?: return null
         val startPoint = extraNodes[startNodeId] ?: graph.nodes[startNodeId] ?: return null
@@ -70,7 +72,14 @@ object AStarRouter {
             state.close(currNodeId)
             val currentG = state.cost(currNodeId)
 
-            val baseEdges = graph.adjacency[currNodeId].orEmpty()
+            // A helper splits a directed edge. Do not ride that same edge backwards
+            // immediately before arrival or after departure at the virtual midpoint.
+            val outgoing = graph.adjacency[currNodeId].orEmpty()
+            val baseEdges = when {
+                throughStart != null && currNodeId == throughStart.toNodeId -> outgoing.filterNot { it.toNodeId == throughStart.fromNodeId }
+                throughEnd != null && currNodeId == throughEnd.toNodeId -> outgoing.filterNot { it.toNodeId == throughEnd.fromNodeId }
+                else -> outgoing
+            }
             val edges = extraEdges[currNodeId]?.let { baseEdges + it } ?: baseEdges
             val from = if (penalty != null) graph.point(currNodeId) ?: extraNodes[currNodeId] else null
             for (edge in edges) {

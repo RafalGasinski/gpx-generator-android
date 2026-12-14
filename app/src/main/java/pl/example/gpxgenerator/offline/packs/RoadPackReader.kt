@@ -45,7 +45,7 @@ data class RoadPackReadStats(val files: Int, val tiles: Int, val compressedBytes
         sources.map { it.osmTimestamp }.distinct().joinToString() +
         "\n© OpenStreetMap contributors · ODbL 1.0 · https://www.openstreetmap.org/copyright"
 }
-class MissingRoadPackCoverage(message: String) : IOException(message)
+class MissingRoadPackCoverage(message: String, val area: RoadBounds? = null) : IOException(message)
 
 data class RoadPackData(val roads: OverpassResponseData, val stats: RoadPackReadStats)
 

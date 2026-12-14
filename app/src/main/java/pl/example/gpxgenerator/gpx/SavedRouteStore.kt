@@ -27,7 +27,8 @@ internal data class SavedRoute(
     val preferences: RoutePreferences? = null,
     val loopTargetKm: Double? = null,
     val loopBearing: Double? = null,
-    val staged: Boolean = false
+    val staged: Boolean = false,
+    val automaticStages: Boolean = false
 )
 
 internal data class SavedTrack(val points: List<GeoPoint>, val via: List<GeoPoint>)
@@ -61,7 +62,7 @@ internal class SavedRouteStore(private val root: File) {
             }
             val route = SavedRoute(id, title, candidate.estimatedDistanceKm, now, file.length(), preview,
                 book != null, candidate.preferences, candidate.loopTargetKm,
-                loopBearing?.takeIf { candidate.loopTargetKm != null }, staged)
+                loopBearing?.takeIf { candidate.loopTargetKm != null }, staged, candidate.automaticStages)
             File(pending, SUMMARY).writeText(gson.toJson(route))
             // Publish all files together. Repeated names never overwrite a previous ride.
             if (!pending.renameTo(directory(id))) throw IOException("Nie udało się zapisać trasy.")
@@ -141,7 +142,7 @@ internal class SavedRouteStore(private val root: File) {
         } else null
         return RouteCandidate(points.first(), points.last(), points, route.preferences ?: RoutePreferences(),
             route.distanceKm, points.size, viaPoints = track.via, loopTargetKm = route.loopTargetKm,
-            roadbook = book, savedGpx = SavedGpxOrigin(route.id, route.name, route.savedAt))
+            roadbook = book, automaticStages = route.automaticStages, savedGpx = SavedGpxOrigin(route.id, route.name, route.savedAt))
     }
 
     fun delete(id: String) {

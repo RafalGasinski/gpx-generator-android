@@ -105,7 +105,7 @@ class RouteAlternativesTest {
         assertThrows(IOException::class.java) { RouteAlternatives.find(changed, a, {}) }
     }
 
-    @Test fun warningsSavedRoutesAndStagesCannotStartAnotherSearch() {
+    @Test fun warningsSavedRoutesAndIncompleteStagesCannotStartAnotherSearch() {
         val a = primary()
         assertTrue(a.canFindAlternatives)
         val warning = RouteResourcePolicy.assess(1_500_000, 10, 512L * 1024 * 1024)

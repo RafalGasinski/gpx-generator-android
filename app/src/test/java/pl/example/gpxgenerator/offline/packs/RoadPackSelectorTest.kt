@@ -91,4 +91,17 @@ class RoadPackSelectorTest {
             assertThrows(IllegalArgumentException::class.java) { RoadPackSelector.select(bounds,catalog(west),emptySet()) }
         }
     }
+
+    @Test fun stageAreasShareFilesWithoutRequestingDataBetweenThem() {
+        val a = RoadBounds(49.5, 19.2, 50.5, 19.9)
+        val b = RoadBounds(49.5, 21.1, 50.5, 21.9)
+        val selection = RoadPackSelector.selectAreas(listOf(a, a, b), catalog(west, east, extra),
+            emptySet(), emptyList(), null)
+        assertEquals(listOf(west, extra), selection.missing)
+        assertEquals(200, selection.downloadBytes)
+        assertTrue(selection.availableCoverage)
+        assertFalse(selection.installedCoverage)
+        val missing = RoadPackSelector.selectAreas(listOf(a, b), catalog(west), setOf(west.id), emptyList(), null)
+        assertFalse(missing.availableCoverage)
+    }
 }

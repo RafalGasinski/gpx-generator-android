@@ -30,7 +30,7 @@ w **Mapy → Offline**.
 | Cel | Ustawienie |
 | --- | --- |
 | Odwiedzić konkretne miejsca | Dodaj do pięciu punktów via i ustaw ich kolejność. |
-| Zmniejszyć zapotrzebowanie na pamięć | Na trasie otwartej dodaj via i wybierz **Etapami**. Każdy etap ma osobny graf. Wynikiem jest jeden ciągły ślad, którego przebieg może się różnić od trybu **Całość**. |
+| Zmniejszyć zapotrzebowanie na pamięć | Na trasie otwartej wybierz **Etapami**. Bez via aplikacja dobierze podział. Jeśli wskażesz via, możesz też włączyć **Dziel też długie odcinki automatycznie**. Każdy etap ma osobny graf, a wynikiem jest jeden ciągły ślad. |
 | Wrócić do startu | Wybierz **Pętlę**. Aplikacja sama dobierze punkty pomocnicze. Zadany dystans jest orientacyjny. |
 | Pozostać w kraju startu | Pozostaw wyłączone przekraczanie granic. Po włączeniu obsługiwane są Polska, Niemcy, Czechy, Słowacja i Litwa w granicach dostępnych danych. |
 
@@ -44,7 +44,9 @@ i eksport dotyczą tylko aktywnego wariantu.
 
 Wyszukiwanie ponownie odczytuje dane. W trybie online może to oznaczać
 kolejne pobranie. Anulowanie lub błąd zachowują A. Opcja jest dostępna
-przy świeżo wyznaczonej trasie na jednym grafie, bez ostrzeżenia o pamięci.
+dla świeżo wyznaczonej trasy, także etapowej, bez ostrzeżenia o pamięci.
+Wszystkie warianty zachowują ręczne via. Automatyczne łączenia etapów
+są wspólne dla A, B i C. Nie pojawiają się jako postoje w GPX ani roadbooku.
 Po wczytaniu zapisanego śladu trzeba najpierw ponownie wyznaczyć trasę.
 [Szczegóły wyszukiwania i ograniczenia](docs/ALTERNATIVES.md).
 

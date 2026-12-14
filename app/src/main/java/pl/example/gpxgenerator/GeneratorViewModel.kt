@@ -68,12 +68,8 @@ class GeneratorViewModel : ViewModel() {
             return
         }
         stagedRouting.value = true
-        if (viaPoints.value.isEmpty()) {
-            addVia()
-            statusMessage.value = "Ustaw punkt via dzielący trasę na mniejsze etapy."
-        } else {
-            statusMessage.value = "Wybrano wyznaczanie etapami. Jeśli pojedynczy etap jest zbyt duży, dodaj kolejne via."
-        }
+        splitLongStages.value = true
+        statusMessage.value = "Wybrano automatyczny podział. Możesz dodać obowiązkowe via lub od razu wyznaczyć trasę."
     }
 
     val selectedTab = mutableStateOf(GeneratorTab.PLANNER)
@@ -197,6 +193,9 @@ class GeneratorViewModel : ViewModel() {
     val importProgress = mutableStateOf("")
     val roadSourceInitialized = mutableStateOf(false)
     val stagedRouting = mutableStateOf(false)
+    val splitLongStages = mutableStateOf(false)
+    val missingStageArea = mutableStateOf<pl.example.gpxgenerator.network.RoadBounds?>(null)
+    val automaticStages: Boolean get() = stagedRouting.value && (viaPoints.value.isEmpty() || splitLongStages.value)
     val viaPoints = mutableStateOf<List<ViaPointInput>>(emptyList())
     val selectedViaId = mutableStateOf<Long?>(null)
     private var nextViaId = 1L
@@ -455,6 +454,7 @@ class GeneratorViewModel : ViewModel() {
                 ViaPointInput(nextViaId++, coords(it), it)
             }
             stagedRouting.value = route.staged
+            splitLongStages.value = route.automaticStages
             route.preferences?.let {
                 allowGravel.value = it.allowGravel
                 allowSchengenCrossings.value = it.allowSchengenCrossings
@@ -507,6 +507,7 @@ class GeneratorViewModel : ViewModel() {
     }
 
     fun invalidateRoute() {
+        missingStageArea.value = null
         cancelAlternatives()
         variants.value = emptyList()
         pendingRouteChange.value = null

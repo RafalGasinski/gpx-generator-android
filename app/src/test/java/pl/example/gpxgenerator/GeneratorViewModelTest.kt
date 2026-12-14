@@ -198,12 +198,15 @@ class GeneratorViewModelTest {
         assertTrue(model.viaPoints.value.isEmpty())
     }
 
-    @Test fun stageRequirementCreatesAViaOnlyWhenOneIsMissing() {
+    @Test fun stageRequirementEnablesAutomaticSplitsAndRetainsManualVia() {
         val model = GeneratorViewModel()
         model.selectedTab.value = GeneratorTab.ROUTE
         model.useStagedRouting()
         assertTrue(model.stagedRouting.value)
         assertEquals(GeneratorTab.PLANNER, model.selectedTab.value)
+        assertTrue(model.viaPoints.value.isEmpty())
+        assertTrue(model.automaticStages)
+        model.addVia()
         val id = model.viaPoints.value.single().id
         model.setViaPoint(id, GeoPoint(50.86, 20.62), "Kielce")
         model.useStagedRouting()
