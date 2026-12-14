@@ -16,7 +16,7 @@ object LoopRoutePlanner {
                     val alternatives: List<List<GeoPoint>>) {
         val bounds: RoadBounds get() = RoadBounds.around(listOf(start) + alternatives.flatten())
     }
-    data class Result(val route: ItineraryResult, val repeatedFraction: Double, val attempts: Int)
+    data class Result(val route: ItineraryResult, val repeatedFraction: Double, val attempts: Int, val targetIndex: Int = attempts - 1)
 
     fun plan(start: GeoPoint, targetKm: Double, bearing: Double): Plan {
         require(targetKm.isFinite() && targetKm in 10.0..200.0) { "Długość pętli musi wynosić od 10 do 200 km." }
@@ -32,7 +32,28 @@ object LoopRoutePlanner {
         return Plan(start, targetKm, direction, alternatives)
     }
 
-    fun findPath(graph: OsmRoadGraph, plan: Plan, captureTraversals: Boolean = false, onProgress: (String) -> Unit = {}): Result {
+    fun findPath(graph: OsmRoadGraph, plan: Plan, captureTraversals: Boolean = false, onProgress: (String) -> Unit = {}): Result =
+        requireNotNull(search(graph, plan, captureTraversals, onProgress))
+
+    /** Reuse component analysis and the through-stop checks across all remaining target pairs. */
+    internal fun visitAlternatives(graph: OsmRoadGraph, plan: Plan, originalIndex: Int, captureTraversals: Boolean,
+                                   onProgress: (String) -> Unit, acceptAndStop: (Result) -> Boolean) {
+        // Rotate the successful triangle first. Keep both new targets inside the original data envelope.
+        val bounds = plan.bounds
+        val chosen = plan.alternatives[originalIndex]
+        val rotated = listOf(-15.0, 15.0).map { angle ->
+            chosen.map { point ->
+                plan.start.destinationPoint(plan.start.distanceTo(point), plan.start.initialBearingTo(point) + angle)
+            }
+        }.filter { pair -> pair.all {
+            it.latitude in bounds.minLat..bounds.maxLat && it.longitude in bounds.minLon..bounds.maxLon
+        } }
+        val remaining = plan.alternatives.filterIndexed { index, _ -> index != originalIndex }
+        search(graph, plan.copy(alternatives = rotated + remaining), captureTraversals, onProgress, acceptAndStop)
+    }
+
+    private fun search(graph: OsmRoadGraph, plan: Plan, captureTraversals: Boolean, onProgress: (String) -> Unit,
+                       acceptAndStop: ((Result) -> Boolean)? = null): Result? {
         if (Thread.currentThread().isInterrupted) throw InterruptedIOException("Przerwano wyznaczanie pętli")
         val preparationStarted = System.nanoTime()
         val components = RoadComponents(graph, stronglyConnected = true)
@@ -89,6 +110,10 @@ object LoopRoutePlanner {
             if (repeated > 0.45) { rejectedRepetition++; continue }
             val error = abs(route.path.totalDistanceKm - plan.targetKm) / plan.targetKm
             if (error > 0.6) { rejectedDistance++; continue }
+            if (acceptAndStop != null) {
+                if (error <= 0.20 && acceptAndStop(Result(route, repeated, attempts))) break
+                continue
+            }
             val score = error + repeated
             if (score < bestScore) {
                 bestScore = score
@@ -96,6 +121,7 @@ object LoopRoutePlanner {
             }
             if (error <= 0.15 && repeated <= 0.1) break
         }
+        if (acceptAndStop != null) return null
         val result = best ?: throw IOException("Nie udało się znaleźć sensownej pętli. Zmień kierunek, długość lub punkt startowy. " +
             "Próby: brak połączenia $rejectedConnection, powroty tą samą drogą $rejectedRepetition, " +
             "niedopasowany dystans $rejectedDistance, brak pobliskiej drogi $rejectedTargets, zawracanie przy via $rejectedTurns.", lastFailure)

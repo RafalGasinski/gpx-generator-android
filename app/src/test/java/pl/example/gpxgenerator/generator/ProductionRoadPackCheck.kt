@@ -2,6 +2,9 @@ package pl.example.gpxgenerator.generator
 
 import org.junit.Assert.*
 import org.junit.Test
+import pl.example.gpxgenerator.borders.CountryBoundaryReader
+import pl.example.gpxgenerator.borders.SchengenBorderPolicy
+import pl.example.gpxgenerator.roadbook.RoadbookGenerator
 import pl.example.gpxgenerator.model.*
 import pl.example.gpxgenerator.network.RoadBounds
 import pl.example.gpxgenerator.offline.packs.*
@@ -9,6 +12,53 @@ import java.io.File
 
 /** Opt-in verification of built production artifacts, no network or emulator. */
 class ProductionRoadPackCheck {
+    @Test fun alternativesOnReloadedGraphRespectPolishBordersAndKeepRoadbooks() {
+        val root = File(requireNotNull(System.getProperty("road.production.root")))
+        val catalog = RoadPackCatalogCodec.parse(File(root, "catalog/regions.json").readText())
+        val dataset = File(requireNotNull(System.getProperty("road.production.poland"))).reader().use(CountryBoundaryReader::read)
+        val prefs = RoutePreferences(allowGravel = false)
+        fun verify(start: GeoPoint, end: GeoPoint, plan: LoopRoutePlanner.Plan? = null) {
+            val policy = SchengenBorderPolicy.create(start, false) { dataset.countries.country(it)!! }
+            val bounds = plan?.bounds ?: RoadBounds.around(start, end)
+            val packs = RoadPackSelector.select(bounds, catalog, catalog.packs.map { it.id }.toSet(), borderPolicy = policy)
+            val files = packs.relevant.map { File(root, it.path) }
+            fun load(): OsmRoadGraph {
+                val data = RoadPackReader.read(files, bounds, policy, preferences = prefs).roads
+                return OsmRoadGraph.buildOwned(data, prefs, true, policy.graphSegmentFilter(data.nodes))
+            }
+            fun primary(graph: OsmRoadGraph): RouteCandidate {
+                val loop = plan?.let { LoopRoutePlanner.findPath(graph, it, true) }
+                val trip = loop?.route ?: ViaRoutePlanner.findPath(graph, start, end, adaptStops = true, captureTraversals = true)
+                val points = trip.path.pathPoints
+                return RouteCandidate(points.first(), points.last(), points, prefs, trip.path.totalDistanceKm,
+                    points.size, viaPoints = trip.viaPoints, loopTargetKm = plan?.targetKm,
+                    roadbook = RoadbookGenerator.generate(graph, trip.path, trip.viaPathIndices),
+                    alternativeRequest = AlternativeRequest(start, bounds, files, trip.anchors, plan, loop?.targetIndex ?: -1))
+            }
+            val a = primary(load())
+            val others = RouteAlternatives.find(load(), a, policy::validateRoute)
+            val all = listOf(a) + others
+            println("Alternatives for $end, loop=${plan?.targetKm}: " + all.map { "%.1f km (%d notes)".format(it.estimatedDistanceKm, it.roadbook!!.instructions.size) })
+            assertTrue(others.size in 1..2)
+            for ((i, route) in all.withIndex()) {
+                policy.validateRoute(route.roadPoints)
+                assertEquals(a.start, route.start)
+                assertEquals(a.end, route.end)
+                assertEquals(route.roadPoints.last(), route.roadbook!!.instructions.last().point)
+                for (prior in all.take(i)) {
+                    val overlap = TrackSegments(prior.roadPoints).overlap(route.roadPoints)
+                    println("Shared distance ${"%.1f".format(overlap * 100)}%")
+                    assertTrue(overlap <= 0.70)
+                }
+            }
+        }
+        val start = GeoPoint(49.9961, 20.0358)
+        verify(start, GeoPoint(49.6892, 19.2058))
+        verify(start, GeoPoint(50.8661, 20.6286))
+        val skawina = GeoPoint(49.9752, 19.8287)
+        verify(skawina, skawina, LoopRoutePlanner.plan(skawina, 100.0, 180.0))
+    }
+
     @Test fun readerAndSelectorRejectAQueryThatStraddlesTheEdgeOfTheRelease() {
         val root = File(requireNotNull(System.getProperty("road.production.root")))
         val catalog = RoadPackCatalogCodec.parse(File(root, "catalog/regions.json").readText())

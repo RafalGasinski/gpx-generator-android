@@ -49,20 +49,23 @@ fun OsmMapView(
     selectedViaId: Long? = null,
     onViaPointSet: (Long, GeoPoint) -> Unit = { _, _ -> },
     onMarkerSelected: (MapSelectionMode, Long?) -> Unit = { _, _ -> },
-    modifier: Modifier = Modifier.fillMaxWidth().height(320.dp).clipToBounds()
+    modifier: Modifier = Modifier.fillMaxWidth().height(320.dp).clipToBounds(),
+    comparisonTracks: List<List<GeoPoint>> = emptyList()
 ) {
     val darkTheme = LocalAppDarkTheme.current
     val cameraLat = rememberSaveable { mutableDoubleStateOf(startPoint?.latitude ?: 49.9961) }
     val cameraLon = rememberSaveable { mutableDoubleStateOf(startPoint?.longitude ?: 20.0358) }
     val cameraZoom = rememberSaveable { mutableDoubleStateOf(7.5) }
     val framedRoute = remember { arrayOfNulls<List<GeoPoint>>(1) }
-    val routeBounds = remember(routePoints) {
+    // Keep the user's zoom while switching between variants of the same comparison.
+    val frame = comparisonTracks.firstOrNull() ?: routePoints
+    val routeBounds = remember(frame, comparisonTracks) {
         routePoints?.takeIf { it.isNotEmpty() }?.let { points ->
             var south = points.first().latitude
             var north = south
             var west = points.first().longitude
             var east = west
-            for (point in points) {
+            for (track in comparisonTracks.ifEmpty { listOf(points) }) for (point in track) {
                 south = minOf(south, point.latitude)
                 north = maxOf(north, point.latitude)
                 west = minOf(west, point.longitude)
@@ -109,13 +112,19 @@ fun OsmMapView(
                 }
                 override fun longPressHelper(p: OsmGeoPoint?): Boolean = false
             }))
-            routePoints?.let { points ->
-                if (points.isNotEmpty()) map.overlays.add(Polyline(map).apply {
-                    outlinePaint.color = if (darkTheme) Color.rgb(96, 165, 250) else Color.rgb(37, 99, 235)
-                    outlinePaint.strokeWidth = 8f
+            fun drawTrack(points: List<GeoPoint>, active: Boolean, index: Int) {
+                if (points.isEmpty()) return
+                map.overlays.add(Polyline(map).apply {
+                    outlinePaint.color = variantColor(index, darkTheme)
+                    if (!active) outlinePaint.alpha = 145
+                    outlinePaint.strokeWidth = if (active) 8f else 5f
                     setPoints(points.map { OsmGeoPoint(it.latitude, it.longitude) })
                 })
             }
+            comparisonTracks.forEachIndexed { index, track ->
+                if (track !== routePoints) drawTrack(track, false, index)
+            }
+            routePoints?.let { points -> drawTrack(points, true, comparisonTracks.indexOfFirst { it === points }) }
             fun addMarker(point: GeoPoint, label: String, titleText: String, color: Int,
                           mode: MapSelectionMode, id: Long? = null, changed: (GeoPoint) -> Unit) {
                 val markerEditable = editable && (id == null || id >= 0)
@@ -162,11 +171,11 @@ fun OsmMapView(
                 map.controller.setCenter(OsmGeoPoint(it.latitude, it.longitude))
                 onFocusHandled()
             }
-            if (routePoints != null && routeBounds != null && framedRoute[0] !== routePoints) {
-                framedRoute[0] = routePoints
+            if (frame != null && routeBounds != null && framedRoute[0] !== frame) {
+                framedRoute[0] = frame
                 val padding = (48 * map.resources.displayMetrics.density).toInt()
                 map.doOnLayout {
-                    if (framedRoute[0] === routePoints) {
+                    if (framedRoute[0] === frame) {
                         map.zoomToBoundingBox(routeBounds, false, padding)
                     }
                 }

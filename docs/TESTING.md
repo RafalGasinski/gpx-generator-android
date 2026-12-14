@@ -1,4 +1,31 @@
-# Testy rdzenia
+# Testy aplikacji i rdzenia
+
+## Bieżąca weryfikacja
+
+Polecenia wykonaj z głównego katalogu repozytorium po przygotowaniu zależności.
+
+```sh
+./gradlew :app:testDebugUnitTest --offline --max-workers=1
+./gradlew :app:assembleDebug --offline --max-workers=1
+```
+
+Dodatkowy test na lokalnym wydaniu Polski wymaga katalogu
+`paczki-testowe/r2-production-upload/` z podkatalogami `catalog/` i `releases/`.
+Inny zestaw można wskazać przez `-ProadPackCheckRoot=/ścieżka/do/wydania`.
+
+```sh
+./gradlew :app:checkProductionRoadRouting --offline --max-workers=1
+```
+
+Raporty XML są w `app/build/test-results/<nazwa zadania>/`.
+Bieżące scenariusze na telefonie obejmują [alternatywy](#alternatywy-po-wyznaczeniu-trasy),
+[zapisane trasy](#zakładka-zapisane), [przywracanie roadbooka](#wczytanie-trasy-i-roadbooka),
+[tryb etapowy](#wyznaczanie-etapami-przez-via), [aktualizacje map](#aktualizacja-wydania-paczek-r2)
+i [integracje WWW](#eksport-do-edytorów-www).
+
+Dokument zawiera także zapis wcześniejszych etapów prac. Podane przy nich
+liczby testów, wersje paczek i czasy dotyczą ówczesnego kodu. Wyniki ostatnich
+prób znajdziesz w [historii projektu](MEMORY.md#alternatywy-na-żądanie-2026-12-14).
 
 ## Potwierdzenie edycji gotowej trasy — 2026-12-13
 
@@ -46,18 +73,12 @@ Publikator paczek R2 pozostaje aktywny i przetestowany rzeczywistym małym uploa
   Tych działań nie wykonano lokalnymi testami. Konfiguracja w
   [instrukcji Workera](../tools/gpx_transfer/README.md).
 
-Uruchomienie lokalnych testów JVM:
+## Zakres zwykłych testów JVM
 
-```sh
-./gradlew :app:testDebugUnitTest
-```
-
-Testy w `app/src/test` korzystają z małych grafów OSM tworzonych w pamięci.
-Nie wywołują Overpass, geokodera ani usług Androida. Nie wymagają telefonu,
-emulatora, uprawnień do sieci ani aktualnych danych OSM. Pierwsze przygotowanie
-środowiska Gradle może wymagać pobrania narzędzi i zależności, w tym JUnit;
-samo wykonanie testów nie korzysta z sieci. Po przygotowaniu zależności można
-użyć opcji `--offline`.
+Zadanie `testDebugUnitTest` używa małych grafów OSM, lokalnych plików,
+syntetycznych odpowiedzi i testowego serwera na adresie zwrotnym. Nie wymaga
+publicznych usług, telefonu, emulatora ani produkcyjnych danych OSM.
+Przygotowanie zależności Gradle może wymagać internetu.
 
 Początkowy zestaw obejmuje budowę grafu i A*: połączenia między drogami,
 kierunkowość, zachowanie geometrii, rozłączne fragmenty, brakujące węzły,
@@ -70,10 +91,11 @@ Pierwsze osiem nowych testów uruchomiono przed poprawką na wydzielonej starej
 logice; wszystkie osiem odtworzyło błędy. Dotychczasowe dziewięć testów przeszło.
 
 GPX oraz punkty start/meta przekazywane do aplikacji nawigacyjnych korzystają
-teraz z dopasowanych punktów na drogach. Wybrane pinezki pozostają na mapie,
-a podsumowanie pokazuje ich odległość od początku/końca śladu. Limit dopasowania
-wynosi 200 m (`RoadRoutePlanner.MAX_SNAP_DISTANCE_KM`). Nie oznacza on, że dojazd
-od pinezki jest możliwy; takiego dojazdu nie dopisujemy do śladu.
+z dopasowanych punktów na drogach. Po wyznaczeniu pinezki pokazują dopasowanie,
+a diagnostyka podaje odległość od pierwotnego wyboru. Standardowy limit to
+200 m (`RoadRoutePlanner.MAX_SNAP_DISTANCE_KM`). W razie problemu z połączeniem
+tryb adaptacyjny może poszukać przejezdnej sieci w promieniu do 1 km.
+Nie dodajemy dojazdu po prostej od pierwotnej pinezki.
 
 Testy nie obejmują jeszcze rzeczywistych integracji ani pełnych reguł
 dostępności OSM. Parser został objęty testami kierunkowości
@@ -502,7 +524,7 @@ Plan Free jest do testów niekomercyjnych; ma niższy priorytet niż płatne zap
 więc nie gwarantuje eliminacji timeoutów. Szczegóły: https://overpass.ch/docs.
 
 
-### Aktualny etap: własne paczki OSM zamiast importu map OsmAnd
+### Przejście na własne paczki OSM zamiast importu map OsmAnd
 
 Użytkownik rezygnuje ze ścieżki OsmAnd: Android blokuje dostęp do danych,
 zmiana katalogu nie działa, a eksport map w jego wersji jest pusty. UI źródła
@@ -557,12 +579,11 @@ w .artifacts/road-packs/beskidy-test-route.gpx i sprawdzono poprawność XML.
 To pomiar na komputerze, nie obietnica osiągów na Androidzie. Test jednorazowy
 usunieto z domyślnego zestawu, aby nie uzależniać go od pobranych danych.
 
-Test na telefonie: zainstaluj nowy APK, skopiuj plik .gpxroads do Pobranych,
-wybierz Paczki OSM offline → Dodaj paczkę .gpxroads i zaimportuj cały plik.
-Wyznacz domyślną trasę bez szutru, sprawdź GPX i porównaj czas przygotowania,
-routera i RAM. Przy kolejnych pinezkach poza obszarem paczki oczekiwany jest
-komunikat o brakującym pokryciu. Nie dodano katalogu pobierania ani aktualizacji
-paczek; to następny etap po potwierdzeniu na telefonie.
+Obecny test telefonu zaczyna się w **Mapy → Offline**. Dobierz i pobierz
+brakujące dane do trasy. W trybie samolotowym wyznacz domyślną trasę bez
+szutru, sprawdź GPX, czas przygotowania, routing i RAM. Dla punktów poza
+pokryciem oczekuj informacji o brakujących danych. Ręczny import pliku
+`.gpxroads` był dostępny wyłącznie w starszej wersji.
 
 Końcowa walidacja paczek: 166 testów JVM i 5 testów Python przeszło;
 0 pominiętych. APK debug zbudowany offline, git diff --check bez błędów.
@@ -734,11 +755,11 @@ drogi jednokierunkowe, rozłączny graf, zgodność trasy bez via, limit punktó
 bbox obejmujący wszystkie punkty, współrzędne, kolejność punktów w GPX oraz
 stan edytora (obrót, zmiana kolejności, usuwanie i nieaktualne wyniki wyszukiwania).
 
-Dane i graf przygotowywane są raz dla obszaru obejmującego Start, wszystkie via
-i Metę. Kolejne odcinki korzystają z dotychczasowego routera i wspólnego grafu.
+W trybie **Całość** dane i graf są przygotowywane raz dla obszaru obejmującego start, wszystkie via
+i metę. Kolejne odcinki korzystają z dotychczasowego routera i wspólnego grafu.
 Punkty wspólne są deduplikowane, a nieciągłość powoduje błąd zamiast prostej
-łączącej drogi. GPX zawiera via w wpt/rtept, przekazanie do OsmAnd również.
-Lokalna paczka musi obejmować obszar wszystkich punktów. Więcej via może
+łączącej drogi. GPX zawiera via jako `wpt` oraz jeden ślad bez `rte` i `rtept`.
+Pobrane paczki muszą łącznie pokrywać wymagany obszar. Więcej via może
 zwiększyć obszar danych i czas routingu; dopasowanie wspólnego punktu jest
 obecnie wykonywane osobno dla obu odcinków.
 
@@ -747,14 +768,14 @@ wyszukiwanie, zmiana kolejności, usuwanie, obrót ekranu i otwieranie GPX
 w aplikacji docelowej. Nie uruchamiano emulatora ani testu UI na urządzeniu.
 
 
-### Pętle według kierunku i dystansu — pierwszy etap
+### Pętle według kierunku i dystansu
 
-Tryb Pętla: start, 10–200 km, osiem kierunków. Plan obejmuje trzy trójkątne
-warianty (dwa punkty pomocnicze, promienie 0,8/1/1,2), przygotowuje wspólny
-bbox dla wszystkich prób i jeden graf dla paczek lub HTTP. Nie pobiera danych
-ponownie w czasie prób. Dotychczasowy router wyznacza trzy odcinki na próbę;
-maksymalnie dziewięć wyszukiwań. Punkty pomocnicze są dobierane spośród węzłów
-z wychodzącymi krawędziami, z ograniczeniem odległości od celu geometrycznego.
+W Planerze wybierz **Pętlę**, start, 10–200 km i jeden z ośmiu kierunków.
+Dla pierwotnego wyniku A plan obejmuje pięć par punktów pomocniczych oraz
+wspólny obszar i graf. Każda próba prowadzi przez dwa punkty z powrotem do
+startu. Może wymagać jednej korekty, aby uniknąć zawracania przy punktach
+pomocniczych. [Wyszukanie alternatyw](ALTERNATIVES.md) uruchamia osobne
+zadanie i ma własne kryteria akceptacji.
 
 Ocena łączy względny błąd dystansu i przybliżony udział powtarzanych odcinków
 (w obu kierunkach). Powtórzenia ponad 45% i błąd dystansu ponad 60% odrzucamy.
@@ -1045,9 +1066,9 @@ APK zaktualizowane w paczki-testowe/app-debug.apk; UI na tym etapie bez zmian.
 
 ## Roadbook MVP — etap 3: przełącznik i podgląd okienek
 
-W preferencjach przed generowaniem zaznaczyć „Generuj również roadbook”.
-Po zakończeniu nad podsumowaniem trasy pojawia się karta z liczbą instrukcji,
-dystansem i czasem samej analizy. „Otwórz roadbook” otwiera pełnoekranową siatkę
+W preferencjach przed generowaniem zaznacz „Generuj również roadbook”.
+Po wyznaczeniu w zakładce **Trasa** pojawia się karta z liczbą instrukcji
+i dystansem. Czas analizy jest w rozwijanej diagnostyce. „Otwórz roadbook” otwiera pełnoekranową siatkę
 czytaną od lewej do prawej. Adaptacyjna liczba kolumn, LazyVerticalGrid i Canvas
 bez bitmap ograniczają koszt przeglądania. Dotknięcie kratki powiększa ją.
 Sprawdź, czy obie strzałki są po bokach na wysokości środka schematu.
@@ -1107,13 +1128,10 @@ po usunięciu wyłącznie nowej flagi i kontroluje atomowość po błędzie odpo
 Test lokalny na Beskidach v2: 5 rond, 418 instrukcji / 266 ms JVM, niezmienione
 4428 punktów GPX i dokładnie 100.58715812394955 km. Pętle i via nadal przechodzą.
 
-Do testu telefonu: zainstalować paczki-testowe/app-debug.apk, ponownie zaimportować
-paczki-testowe/beskidy-test.gpxroads (v2, ta sama nazwa), wygenerować roadbook.
-Sprawdzić 5 instrukcji ronda i numery/rysunki na mapie. Stara prywatna kopia
-paczki nie aktualizuje się po podmianie pliku na komputerze. Geometria paczki
-pozostaje z 19 listopada, oznaczenia rond z dresel z 29 listopada (źródła w ZIP).
-Nie wykonano wizualnego testu UI na Androidzie.
-
+Na telefonie pobierz dane do trasy przez **Mapy → Offline**. Wygeneruj
+roadbook i porównaj rysunki rond oraz numery zjazdów z mapą. Pięć instrukcji
+rond dotyczyło ówczesnej paczki Beskidów z geometrią z 19 listopada i danymi
+rond z 29 listopada. Liczba instrukcji może się zmienić w kolejnych wydaniach.
 
 ## Roadbook — filtr istotnych skrzyżowań
 
@@ -1181,7 +1199,7 @@ Lokalny test Beskidy z włączonym szutrem również przeszedł przy limicie JVM
 nieutwardzonych. To test JVM, nie pomiar pamięci telefonu.
 
 
-## Katalog regionów R2 i pobieranie test-001
+## Archiwalny test katalogu regionów R2 i pobierania test-001
 
 Przygotowane trzy przylegające paczki testowe i catalog/regions.json w widocznym
 paczki-testowe/r2-upload. Szczegóły wysyłania: paczki-testowe/R2-INSTRUKCJA.md.
@@ -1190,7 +1208,7 @@ Kolejność publikacji: wszystkie releases/test-001/*.gpxroads, potem katalog.
 Źródła i topologia jak w macierzystej paczce Beskidów; to podział, nie poszerzenie
 pokrycia. Build script odmawia deklarowania bounds poza paczką rodzicem.
 
-Nowy flow UI: Paczki OSM offline → Wybierz region do pobrania → Pobierz albo
+W ówczesnej wersji wybierano Paczki OSM offline → Wybierz region do pobrania → Pobierz albo
 Pobierz cały zestaw. Zgodnie z ostatnią decyzją użytkownika usunięto ręczny
 file picker, zachowano stare prywatne pliki i ich usuwanie. Sama metoda
 RoadPackStore.import nadal służy do walidowanego instalowania pobranych danych.
@@ -1219,11 +1237,12 @@ Stara pełna paczka Beskidów może maskować brak regionu — do testu granic u
 ją z listy aplikacji. Błędy katalogu/HTTP/SHA nie mogą zastępować dobrych danych.
 Brak wizualnego testu Androida i live pobrania test-001 przed publikacją.
 
-Ograniczenia: zadanie ViewModel (bez usługi w tle po ubiciu procesu), cache .part
-może usunąć system, brak transakcyjnej aktualizacji całego wydania do innej daty.
+Ograniczenia wydania test-001 obejmowały zadanie ViewModel bez usługi w tle. Pliki .part
+może usunąć system. W tym wydaniu nie było jeszcze transakcyjnej aktualizacji.
 Guard odrzuca nakładające się niezgodne źródła z komunikatem o usunięciu starszych
 paczek. Instalacja pojedynczej paczki atomowa jak dotychczas. Brak automatycznego
-wyboru regionów do trasy. Instrukcja opisuje te ograniczenia.
+wyboru regionów do trasy dotyczył test-001. Obecny proces opisuje sekcja
+[aktualizacji wydania paczek R2](#aktualizacja-wydania-paczek-r2).
 
 Dodatkowy test blokuje mieszanie nakładających się formatów v1/v2 nawet przy
 identycznych sources; anulowanie aktywnego HTTP rozpoznaje także IOException po
@@ -1240,44 +1259,24 @@ komputerze potwierdził pobranie syntetycznego śladu i wyświetlenie jego nazwy
 w opublikowanym edytorze. Testy JVM sprawdzają kompletność pliku, ograniczenie
 dostępu do strony edytora, anulowanie i wygaśnięcie adresu.
 
-Na Androidzie po wyznaczeniu trasy wybierz „Otwórz ślad w gpx.studio”. Jeżeli
-przeglądarka zapyta o dostęp lokalny, zezwól i sprawdź ślad oraz punkty via.
-Na zalogowanym koncie przetestuj „Otwórz ślad w Mapy.com (test)”. Po powrocie
-do aplikacji sprawdź komunikat o wysłaniu GPX. Po dwóch minutach bez wysłania
-aplikacja podaje ostatnie żądanie pliku lub informuje, że żadne nie dotarło.
-Na komputerze uruchom `python3 tools/test_mapy_local.py` i otwórz wypisany link
-w przeglądarce na tym samym komputerze. Terminal pokazuje metodę HTTP i nagłówek
-Origin. Pojawienie się śladu „Test lokalny Mapy.com” na mapie potwierdza import.
+Przed testem wybierz wariant B, jeśli został znaleziony. Zanotuj dystans
+i charakterystyczny fragment odróżniający go od A. Powtórz z wczytanym zapisem.
 
-Wybierz „Zapisz GPX i otwórz Mapy.com” i zapisz plik w Pobranych. Sprawdź,
-czy otworzyła się przeglądarka, również gdy na telefonie jest aplikacja Mapy.com.
-Na zalogowanym koncie wybierz Narzędzia → Importuj GPX, wskaż zapisany plik
-i porównaj ślad z wygenerowaną trasą. Po anulowaniu zapisu aplikacja powinna pozostać w zakładce Trasa.
+1. Wybierz **Otwórz ślad w gpx.studio**. Po powrocie do aplikacji sprawdź
+   komunikat o transferze. Po dwóch minutach bez pobrania powinien pojawić
+   się opis ostatniego żądania lub informacja o jego braku.
+2. Przetestuj **Ręczny import pliku → gpx.studio**. Wybierz folder, a następnie
+   w edytorze otwórz zapisany GPX przez **Plik → Otwórz**.
+3. Wybierz **Ręczny import pliku → Mapy.com**. Po zapisie oczekuj przeglądarki,
+   także gdy na telefonie jest aplikacja Mapy.cz. Po zalogowaniu zaimportuj
+   zapisany plik. Aktywna wersja nie ma przycisku testowego ani formularza Workera.
+4. W obu edytorach sprawdź faktyczny przebieg, via i brak prostej start–meta.
+   Samo otwarcie strony lub pobranie GPX nie potwierdza importu.
+5. Przy ręcznym imporcie anuluj wybór miejsca zapisu. Sprawdź, czy aplikacja
+   pozostała w zakładce **Trasa** i nie otworzyła strony. Powtórz z obrotem
+   podczas wyboru folderu i sprawdź komunikat po błędzie zapisu.
 
-### Wcześniejsza wersja z ręcznym importem
-
-Poprzedni WebNavHelper nie przekazywał pliku stronie, jedynie otwierał jej adres.
-saveGpxToPublicDownloads zapisywał w katalogu aplikacji, choć podawał publiczne
-Pobrane. Zastąpiono ten flow WebExportActions z CreateDocument(application/gpx+xml),
-ContentResolver.write na wybranym URI i późniejszym otwarciem edytora. Gpx.studio
-ma URL https://gpx.studio/app. UI mówi „Zapisz GPX i otwórz…” i wyjaśnia ręczny
-import Plik/File → Otwórz/Open. Bez automatycznego importu i bez uploadu GPX.
-Usunięto nieużywane GpxStudioHelper/MapyCzHelper zawierające ten sam stary błąd.
-Natywne eksporty i model GPX pozostają obsługiwane przez dotychczasowe mechanizmy.
-
-251 testów JVM i assembleDebug offline przeszły. Nie dodano testów pozornie
-sprawdzających stały URL; istniejące testy treści GPX przechodzą. Testy JVM nie
-potwierdzają działania SAF ani importu strony WWW — wymagana kontrola telefonu:
-1. Zapisz GPX i otwórz gpx.studio, wybierz publiczne Pobrane w oknie zapisu.
-2. Sprawdź, że otwiera się /app. W File/Plik → Open/Otwórz wybierz zapisany GPX.
-3. Porównaj ślad i via; sprawdź anulowanie pickera bez zapisu/otwarcia strony.
-4. Obróć ekran podczas wyboru miejsca; snapshot eksportowanej trasy jest w VM.
-5. Zweryfikuj komunikat po błędzie zapisu/otwarcia przeglądarki.
-
-Użytkownik przed tą poprawką potwierdził działanie natywnych handoff DMD² i Locus
-oraz napisał, że konfiguracja/pobieranie po R2 działa. Nie podał dodatkowych
-pomiarów ani szczegółów testu R2. WWW wymaga ponownego testu nowego APK.
-
+Opis przepływów i ograniczeń zawierają [notatki integracji](INTEGRATION_NOTES.md).
 
 ## Plan produkcyjnej siatki — 16 województw
 
@@ -1527,7 +1526,7 @@ Testy automatyczne działają bez sieci. Weryfikują przekazanie nowego katalogu
 - Pobierz tylko brakujące dane trasy bez pełnego regionu: takie fragmenty mogą trafić do Pozostałych map. Wcześniejsze pliki nie są automatycznie usuwane.
 - Testy JVM InstalledPackAreasTest oraz RoadPackUpdatesTest obejmują niepełne sąsiednie regiony, brak duplikacji, preferencję dominującego regionu w kompletnym zestawie i brak rozszerzania aktualizacji niezmienionych ID przez nakładające się pliki.
 
-### Zakładka Zapisane
+## Zakładka Zapisane
 
 - Na pustej liście użyj „Zaplanuj trasę”. Wygeneruj trasę, w zakładce „Trasa” wybierz „Zapisz trasę”, zmień nazwę, anuluj i sprawdź, że wynik pozostał. Ponownie otwórz zapis i zatwierdź.
 - Porównaj nazwę, dystans, lokalną datę zapisu i rozmiar pliku GPX. Zapisz drugą trasę o tej samej nazwie. Oba wpisy powinny pozostać niezależne, nowszy na górze.
@@ -1535,10 +1534,27 @@ Testy automatyczne działają bez sieci. Weryfikują przekazanie nowego katalogu
 - Po restarcie offline sprawdź miniatury i pełny ślad. Podkład mapy może wymagać internetu. Zapisz kopię GPX w wybranym folderze, sprawdź ślad i brak dodatkowej prostej start–meta. Anuluj usunięcie, potem potwierdź. Kopia i drugi wpis powinny pozostać dostępne.
 - Testy JVM `SavedRouteStoreTest` używają wyłącznie tymczasowych katalogów i danych syntetycznych.
 
-### Wczytanie trasy i roadbooka
+## Wczytanie trasy i roadbooka
 
 - Zapisz trasę z roadbookiem, następnie inną bez niego. Po restarcie i bez dostępu do sieci wybierz w pustej zakładce Trasa „Wczytaj z zapisanych”. Rozwiń wpis z oznaczeniem Roadbook, wybierz „Wczytaj trasę z roadbookiem”. Oczekuj przejścia do zakładki Trasa bez uruchamiania wyznaczania.
 - Porównaj ślad, nazwę, dystans, liczbę i treść instrukcji, symbole rond, via i szutru. Sprawdź otwieranie kratki, nawigację po instrukcjach i eksport GPX. Nie powinno być diagnostyki z nieistniejącego pomiaru.
 - Wybierz inny wpis i anuluj podmianę. Bieżące punkty i roadbook muszą pozostać. Powtórz, potwierdź i sprawdź, że poprzedni roadbook zniknął. Oba zapisy pozostają na liście.
 - W Planerze sprawdź odtworzenie punktów, trybu etapowego, kierunku i celu pętli dla nowych zapisów. Starsze wpisy zawierają tylko ślad i punkty GPX. Samo rozwijanie listy nie zmienia planera.
 - Testy JVM `SavedRouteRestoreTest` obejmują starszy format, brak i uszkodzenie roadbooka, podmianę, anulowanie, pętle oraz zgodność instrukcji i ponownie wyeksportowanego śladu.
+
+## Alternatywy po wyznaczeniu trasy
+
+[Zasady przyjmowania wariantów](ALTERNATIVES.md) obowiązują dla paczek i Overpass.
+`RouteAlternativesTest` obejmuje m.in. zachowanie projekcji via, wspólne odcinki,
+wykluczenia dróg, pętle, przerwanie pracy i zmianę aktywnego roadbooka.
+`ProductionRoadPackCheck` ponownie buduje graf dla każdej z trzech tras
+referencyjnych, a następnie wymaga jednej lub dwóch alternatyw z roadbookiem
+dla każdej trasy. Sprawdza start, metę, ostatnią instrukcję, granice i pokrywanie
+się śladów. Dla dowolnej trasy użytkownika brak propozycji jest poprawnym wynikiem.
+
+- W Planerze wybierz zwykłą trasę Kraków–Żywiec z roadbookiem, z paczek przy wyłączonej sieci. W zakładce Trasa sprawdź kilometraż i liczbę instrukcji. Wybierz „Znajdź alternatywy” i anuluj. Pierwotny wynik i roadbook powinny pozostać dostępne.
+- Ponów wyszukiwanie. Zmień zakładkę i obróć ekran podczas zadania. Na mapie porównania powinno być widać wszystkie znalezione ślady. Wybierz kolejno B, C (jeśli dostępny) i A. Sprawdź kolor i dystans, roadbook, podgląd w Planerze oraz plik GPX zapisany lub udostępniony z każdego wariantu. Zapisany jest pojedynczy wybrany wariant. Po jego odczycie z Zapisanych nie proponujemy alternatyw.
+- Spróbuj edycji po wybraniu B. Anuluj ostrzeżenie i sprawdź, czy lista i zaznaczenie zostały zachowane. Potwierdzenie edycji ma usunąć wszystkie warianty z podglądu.
+- Sprawdź ręczne via na odcinku drogi. Warianty otwarte muszą mieć identyczne dopasowanie startu, mety i wszystkich via. Dla pętli ze Skawiny, 100 km na południe, porównaj różne automatyczne via, domknięcie i brak zawracania przy punktach pomocniczych. Bez zaznaczenia roadbooka żaden wariant nie powinien go mieć.
+- Przy braku innych dróg nie oczekuj sztucznych objazdów. Przy błędzie drugiego odczytu, w tym po utracie sieci bez cache, A pozostaje dostępna. Sprawdź brak przycisku w trybie etapowym i przy ostrzeżeniu o zasobach.
+- Warianty B/C pokazują łączny czas i szczyt sterty wspólnego wyszukiwania. Zmierz osobno A i wyszukiwanie z tymi samymi ustawieniami na telefonie. Testy JVM na paczkach w `checkProductionRoadRouting` sprawdzają także przebieg po ponownym odczycie, granice PL i kompletność roadbooków.

@@ -8,9 +8,10 @@ sumie obszarów **Polski, Niemiec, Czech, Słowacji i Litwy**, jeśli są drogi.
 To obecny zakres funkcji, nie całe Schengen. Rosja, Białoruś i Ukraina pozostają
 poza dozwolonym obszarem. Nie ma opcji zezwalającej na pozostałe granice.
 
-Ustawienie ma wspólny stan ViewModel, przetrwa obrót ekranu, zmiana kasuje
-nieaktualny wynik, reset formularza je wyłącza (jak opcję szutru). Adnotacja przy
-przełączniku wyjaśnia zakres. UE nie steruje tym ustawieniem.
+Ustawienie przetrwa obrót ekranu. Po wyznaczeniu trasy zmiana wymaga
+potwierdzenia i usuwa z podglądu wszystkie warianty. Anulowanie zachowuje
+wyniki i ustawienie. Reset formularza wyłącza przekraczanie granic i szuter.
+Adnotacja przy przełączniku wyjaśnia zakres. UE nie steruje tym ustawieniem.
 
 Start/meta/via sprawdzane są przed odczytem danych drogowych. Kraj startu jest
 ustalany z granic; przy niejednoznacznym starcie na granicy i wyłączonej opcji
@@ -24,8 +25,12 @@ też jest niedozwolony, nawet gdy oba końce leżą w kraju.
 - A*, dopasowanie pinezek, adaptacja via, komponenty i pętle używają już
   ograniczonego grafu. Fragmenty wirtualne powstają na dozwolonych segmentach.
 - Gotowa geometria trasy jest dodatkowo sprawdzana przed utworzeniem wyniku.
+  Przy [szukaniu alternatyw](ALTERNATIVES.md) aplikacja ponownie ustala politykę
+  dla pierwotnego startu i ustawień A, filtruje odbudowany graf i sprawdza
+  każdy proponowany ślad. Przy błędzie zachowuje A.
 - Oba źródła dróg (HTTP/cache i paczki) podlegają tej samej polityce. Zmiana opcji
-  nie wymaga ponownego pobrania dróg i nie zmienia formatu/cache paczek.
+  nie zmienia formatu paczek. Dla trasy przygranicznej może być potrzebne
+  pobranie dodatkowych danych w **Mapy → Offline**.
 
 Dozwolony jest sam kontakt i jazda po geometrycznej granicy bez wyjazdu poza
 obszar. To jawna polityka topologiczna, nie bufor w metrach. Nieznane/nieobsługiwane

@@ -106,6 +106,7 @@ tasks.register<Test>("checkProductionRoadRouting") {
     classpath = unit.get().classpath
     dependsOn("compileDebugUnitTestKotlin", "processDebugUnitTestJavaRes")
     include("**/ProductionRoadPackCheck.class")
+    systemProperty("road.production.poland", rootProject.file("app/src/main/assets/borders/pl.boundaries.json").absolutePath)
     providers.gradleProperty("roadEdgeReferenceRoot").orNull?.let { reference ->
         include("**/BorderPackEdgeCheck.class")
         systemProperty("road.edge.reference", rootProject.file(reference).absolutePath)

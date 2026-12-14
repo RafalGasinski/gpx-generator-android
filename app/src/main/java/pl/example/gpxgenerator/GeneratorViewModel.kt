@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import pl.example.gpxgenerator.gpx.GpxExporter
 import pl.example.gpxgenerator.gpx.SavedRoute
@@ -20,6 +21,7 @@ import pl.example.gpxgenerator.routing.GpxTransferConnection
 import pl.example.gpxgenerator.routing.RemoteGpxTransfer
 import pl.example.gpxgenerator.routing.UploadedGpx
 import pl.example.gpxgenerator.generator.RouteCandidate
+import pl.example.gpxgenerator.generator.canFindAlternatives
 import pl.example.gpxgenerator.location.AddressSearch
 import pl.example.gpxgenerator.location.SearchResultAddress
 import pl.example.gpxgenerator.model.GeoPoint
@@ -110,6 +112,66 @@ class GeneratorViewModel : ViewModel() {
         viaSearches.values.forEach { it.clear() }
     }
     val currentCandidate = mutableStateOf<RouteCandidate?>(null)
+    internal val variants = mutableStateOf<List<RouteCandidate>>(emptyList())
+    private var alternativeJob: Job? = null
+
+    internal fun findAlternatives(search: (RouteCandidate, (String) -> Unit) -> List<RouteCandidate>) {
+        val original = currentCandidate.value ?: return
+        if (!original.canFindAlternatives || variants.value.isNotEmpty() || isLoading.value ||
+            isImportingMap.value || isClearingCache.value || isExportingWeb.value || pendingRouteChange.value != null) return
+        cancelBrowserTransfer()
+        isLoading.value = true
+        isError.value = false
+        statusMessage.value = null
+        liveProgressText.value = "Przygotowuję dane dla alternatyw…"
+        alternativeJob = viewModelScope.launch {
+            try {
+                val choices = runInterruptible(Dispatchers.IO) {
+                    search(original) { message -> liveProgressText.value = message }
+                }
+                if (currentCandidate.value === original) showAlternatives(original, choices)
+            } catch (e: Exception) {
+                // A cancelled reader may throw InterruptedIOException before runInterruptible
+                // can deliver a CancellationException. Treat only a cancelled job as user cancellation.
+                if (!isActive || e is CancellationException) {
+                    if (currentCandidate.value === original) statusMessage.value = "Anulowano wyszukiwanie alternatyw."
+                    if (e is CancellationException) throw e
+                    return@launch
+                }
+                if (currentCandidate.value === original) {
+                    isError.value = true
+                    statusMessage.value = if (e is RouteResourcesException)
+                        "Za duży obszar na alternatywy przy dostępnym limicie pamięci. Zachowano pierwotną trasę."
+                    else "Nie udało się znaleźć alternatyw. Zachowano pierwotną trasę. ${e.message.orEmpty()}"
+                }
+            } finally {
+                isLoading.value = false
+                alternativeJob = null
+            }
+        }
+    }
+
+    internal fun cancelAlternatives() {
+        alternativeJob?.cancel()
+    }
+
+    internal fun showAlternatives(original: RouteCandidate, choices: List<RouteCandidate>) {
+        if (currentCandidate.value !== original) return
+        variants.value = listOf(original) + choices
+        statusMessage.value = if (choices.isEmpty()) "Nie znaleziono wystarczająco różnych tras. Zachowano pierwotną trasę." else null
+    }
+
+    internal fun selectVariant(index: Int) {
+        if (isLoading.value || isExportingWeb.value || pendingRouteChange.value != null) return
+        val choice = variants.value.getOrNull(index) ?: return
+        if (currentCandidate.value === choice) return
+        cancelBrowserTransfer()
+        currentCandidate.value = choice
+        mapFocusRequest.value = null
+        statusMessage.value = null
+        isError.value = false
+    }
+
     val isExportingWeb = mutableStateOf(false)
     private var browserTransfer: Job? = null
     internal val uploadedGpx = mutableStateOf<UploadedGpx?>(null)
@@ -445,6 +507,8 @@ class GeneratorViewModel : ViewModel() {
     }
 
     fun invalidateRoute() {
+        cancelAlternatives()
+        variants.value = emptyList()
         pendingRouteChange.value = null
         resourceConfirmation.value?.response?.complete(RouteResourceChoice.CANCEL)
         resourceLimit.value = null

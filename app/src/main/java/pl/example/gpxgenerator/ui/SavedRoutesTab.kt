@@ -45,11 +45,15 @@ internal fun SaveRouteButton(candidate: RouteCandidate, model: GeneratorViewMode
     Button(onClick = {
         val start = model.startQuery.value.substringBefore(',').trim()
         val end = model.endQuery.value.substringBefore(',').trim()
-        name = when {
+        val base = when {
             candidate.loopTargetKm != null -> if (start.isBlank()) "Pętla" else "Pętla – $start"
             start.isBlank() || end.isBlank() || start == end -> "Trasa %.1f km".format(candidate.estimatedDistanceKm)
             else -> "$start – $end"
-        }.take(SavedRouteStore.MAX_NAME)
+        }
+        val variants = model.variants.value
+        val index = variants.indexOfFirst { it === candidate }
+        val suffix = if (variants.size > 1 && index >= 0) " · ${'A' + index}" else ""
+        name = base.take(SavedRouteStore.MAX_NAME - suffix.length) + suffix
     }, enabled = !saved.busy, modifier = Modifier.fillMaxWidth()) { Text("Zapisz trasę") }
     val title = name ?: return
     AlertDialog(

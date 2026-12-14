@@ -1,8 +1,9 @@
 # Pamięć projektu
 
-Aktualny przewodnik po architekturze, trwałych decyzjach i zasadach pracy:
-[AGENTS.md](../AGENTS.md). Ten plik zachowuje historię; starsze ustalenia mogą być
-zastąpione późniejszymi wpisami i aktualnym kodem.
+Bieżącą obsługę aplikacji opisuje [README](../README.md), a architekturę
+i zasady pracy [AGENTS.md](../AGENTS.md). [Opis alternatyw](ALTERNATIVES.md)
+wyjaśnia dobór wariantów i interpretację pomiarów. Ten plik zachowuje historię.
+Starsze ustalenia mogą być zastąpione późniejszymi wpisami i aktualnym kodem.
 
 ## Stałe wymagania użytkownika
 
@@ -1226,3 +1227,19 @@ nieutwardzonych. To test JVM, nie pomiar pamięci telefonu.
 - Zmiana względem poprzedniego wpisu o zapisanych trasach obejmuje zapis kompletnego roadbooka w prywatnym pliku `roadbook-v1.json` razem z GPX i opisem. Opis zawiera też preferencje, parametry pętli i tryb etapowy. Starsze wpisy pozostają dostępne jako GPX. Eksport GPX nie zawiera roadbooka.
 - W zakładce Zapisane po rozwinięciu wpisu można wczytać ślad do zakładki Trasa. Aplikacja używa punktów z podglądu i odczytuje roadbook na żądanie. Po udanym odczycie `requestRouteChange` chroni bieżący wynik przed zastąpieniem. Anulowanie zachowuje także ustawienia planera. Po wczytaniu pola miejsc pokazują współrzędne punktów z GPX. Podgląd korzysta z tego samego `RoadbookPreview` co świeżo wygenerowana trasa. Odtworzenie nie uruchamia routingu.
 - Testy JVM 390/390 i assembleDebug przeszły. Na JVM sprawdzono zapis i odczyt Kraków–Żywiec z paczek pl-2026-11-30-r01. Zgadzały się wszystkie 4428 punktów i 63 instrukcje, ponowny eksport GPX był identyczny bajtowo. Na tymczasowym emulatorze API 37 offline z wpisami przygotowanymi na JVM sprawdzono przejście Trasa → Zapisane → Trasa, otwarcie roadbooka, anulowanie i potwierdzenie podmiany na GPX bez roadbooka oraz powrót do planera. Bez testu na fizycznym telefonie.
+
+## Alternatywy na żądanie (2026-12-14)
+
+- Przyjęto przycisk „Znajdź alternatywy” po generowaniu. Pierwotna trasa A pozostaje w pamięci jako gotowy wynik. `AlternativeRequest` zapamiętuje start, bbox, wybrane pliki lub źródło online, projekcje punktów oraz plan pętli z indeksem użytego trójkąta. Drugie zadanie odbudowuje graf raz na B i C. Overpass może wymagać nowego pobrania przy braku danych w cache. Nie przechowujemy grafu w ViewModel.
+- Warianty otwarte zachowują start, metę i ręczne via z dokładnością do segmentu i ułamka jego długości. Kolejne wyszukiwania A* podnoszą wyłącznie koszt już wykorzystanych odcinków. Limit trzech prób z mnożnikami 1,45 / 1,85 / 2,4. Indeks obejmuje odcinki śladów, liczy wspólne kilometry w obu kierunkach względem krótszej trasy. Warianty mogą mieć do 70% wspólnej długości z każdą wcześniejszą propozycją i do 130% długości A. Porównanie opiera się na zgodności współrzędnych końców segmentów. Zmiana podziału dróg w źródle między odczytami może obniżyć zmierzone podobieństwo.
+- Pętle korzystają z korekty przelotowych punktów i kontroli powtórzeń. Dodatkowe próby obracają punkty udanego trójkąta o ±15° w granicach pierwotnego obszaru, później sprawdzają pozostałe pary punktów. Wymagamy odchylenia do 20% od celu. W pierwszej próbie tolerancja 30% dopuściła pętlę 70,5 km przy celu 100 km. Po zmianie alternatywy mają 91,4 i 86,3 km. Progi i mnożniki są wstępne.
+- Wyłącznie dla świeżo obliczonej trasy przy NORMAL, poza trybem etapowym. Kontrola zasobów powtarzana przed budową grafu. Każda zaakceptowana propozycja ma własny roadbook, jeśli miała go A. Po wyborze wariantu planer, zapis, GPX, integracje i podgląd roadbooka korzystają z aktywnego wyniku. Zapisany GPX nie zawiera zestawu wariantów. Anulowanie lub błąd nie kasują A.
+- Lokalna weryfikacja JVM na odbudowanym grafie z paczek przy wyłączonych szutrach i Schengen, z roadbookiem, dała poniższe wyniki. To test przebiegu, bez pomiarów wydajności telefonu.
+
+| Trasa | A | B | C | Wspólne A/B, A/C, B/C |
+| --- | --- | --- | --- | --- |
+| Kraków–Żywiec | 100,6 km | 100,4 km | 120,5 km | 16,9%, 1,5%, 0,9% |
+| Kraków–Kielce | 142,0 km | 149,7 km | 153,5 km | 9,6%, 5,4%, 5,4% |
+| Skawina (49.9752, 19.8287), S, 100 km | 101,1 km | 91,4 km | 86,3 km | 36,1%, 37,4%, 21,0% |
+
+- Przeszło 398 testów JVM, 4 testy produkcyjne na wydaniu `pl-2026-11-30-r01` i assembleDebug. APK skopiowano do `paczki-testowe/app-debug.apk`. Na tymczasowym emulatorze API 37 w trybie samolotowym z paczką Beskidów potwierdzono porównanie A/B/C, wybór B i zapis GPX z roadbookiem. Po restarcie odczytano B (100,4 km, 118 instrukcji). Wykryto i poprawiono błędne zgłaszanie przerwania odczytu paczki jako awarii po kliknięciu Anuluj. Powtórka potwierdziła poprawny komunikat i zachowanie A (100,6 km, 63 instrukcje). Brak testu na fizycznym telefonie i z publicznym Overpass.

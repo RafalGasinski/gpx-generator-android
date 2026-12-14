@@ -51,7 +51,9 @@ Następnie uruchom cały proces jednym poleceniem:
 
 Skrypt sprawdza konfigurację publikacji, dobiera najnowszy wspólny snapshot,
 pobiera brakujące PBF-y, buduje paczki, uruchamia walidację czytnikiem Androida
-oraz test routingu i wysyła zestaw do R2. Na końcu publikuje aktywny katalog.
+oraz testy routingu i wysyła zestaw do R2. Na końcu publikuje aktywny katalog.
+Walidacja obejmuje [alternatywy i roadbooki na trzech trasach](../../docs/TESTING.md#alternatywy-po-wyznaczeniu-trasy).
+Jeśli test się nie powiedzie, publikacja zostanie zatrzymana.
 `--check-only` nie można łączyć z `--publish`. Samo `update` bez `--publish`
 buduje wyłącznie lokalnie.
 

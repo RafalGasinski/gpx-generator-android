@@ -15,7 +15,8 @@ internal fun RouteChangeDialog(model: GeneratorViewModel) {
         onDismissRequest = model::cancelRouteChange,
         title = { Text("Usunąć bieżący wynik?") },
         text = {
-            val what = if (pending.candidate.roadbook != null) "bieżącą trasę i jej roadbook" else "bieżącą trasę"
+            val what = if (model.variants.value.size > 1) "wszystkie warianty trasy"
+                else if (pending.candidate.roadbook != null) "bieżącą trasę i jej roadbook" else "bieżącą trasę"
             val hint = if (pending.candidate.savedGpx == null) "Możesz wcześniej zapisać wynik w zakładce „${GeneratorTab.ROUTE.label}”. "
                 else ""
             Text("${pending.message} usunie $what z podglądu. ${hint}Kontynuować?")

@@ -55,7 +55,8 @@ data class RouteCandidate(
     val resourceWarning: RouteResourceAssessment? = null,
     val roadbookSuppressed: Boolean = false,
     val resourceConfirmationTimeMs: Long = 0,
-    val savedGpx: SavedGpxOrigin? = null
+    val savedGpx: SavedGpxOrigin? = null,
+    val alternativeRequest: AlternativeRequest? = null
 )
 
 object RouteCandidateGenerator {
@@ -167,8 +168,38 @@ object RouteCandidateGenerator {
                 endAnchor = roadRoute.endAnchor,
                 resourceWarning = prepared.resourceWarning,
                 roadbookSuppressed = generateRoadbook && !prepared.roadbookEnabled,
-                resourceConfirmationTimeMs = prepared.confirmationTimeNs / 1_000_000
+                resourceConfirmationTimeMs = prepared.confirmationTimeNs / 1_000_000,
+                alternativeRequest = if (prepared.resourceWarning == null)
+                    AlternativeRequest(start, bounds, offlinePacks, roadRoute.anchors, loopPlan, loop?.targetIndex ?: -1)
+                else null
             )
+        }
+    }
+
+    internal fun findAlternatives(context: Context, original: RouteCandidate,
+                                  onProgress: (String) -> Unit): List<RouteCandidate> = RouteMemoryBudget.run {
+        require(original.canFindAlternatives)
+        val request = requireNotNull(original.alternativeRequest)
+        HeapMonitor().use { memory ->
+            val start = System.nanoTime()
+            val policy = pl.example.gpxgenerator.borders.CountryBoundaryAssets.policy(
+                context, request.start, original.preferences.allowSchengenCrossings)
+            val borderMs = (System.nanoTime() - start) / 1_000_000
+            memory.beginStage("Odczyt danych")
+            // Reassess the new data before graph allocation. Neither warning level can be overridden here.
+            val prepared = prepareGraph(context, request.bounds, original.preferences, request.offlinePacks, memory,
+                onProgress, original.roadbook != null, policy, { false })
+            memory.beginStage("Alternatywy i roadbooki")
+            val choices = RouteAlternatives.find(prepared.graph, original, policy::validateRoute, onProgress)
+            val heap = memory.finish()
+            val end = System.nanoTime()
+            choices.map { it.copy(fromCache = prepared.fromCache, heapUsage = heap,
+                executionTimeMs = (end - start) / 1_000_000,
+                fetchTimeMs = (prepared.dataFinishedNs - start) / 1_000_000,
+                routerTimeMs = (end - prepared.dataFinishedNs) / 1_000_000,
+                payloadSizeBytes = prepared.payloadSizeBytes, overpassDiagnostics = prepared.overpassDiagnostics,
+                offlineDiagnostics = prepared.offlineDiagnostics, graphBuildTimeMs = prepared.graphBuildTimeMs,
+                borderPreparationTimeMs = borderMs, graphAreaInsideBorders = prepared.graphAreaInsideBorders) }
         }
     }
 

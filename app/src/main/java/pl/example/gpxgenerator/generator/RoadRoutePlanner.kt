@@ -17,7 +17,8 @@ data class RoadRouteResult(
     val endSnapDistanceKm: Double,
     val snapTimeMs: Long = 0,
     val aStarTimeMs: Long = 0,
-    val endAnchor: RoadAnchor? = null
+    val endAnchor: RoadAnchor? = null,
+    val startAnchor: RoadAnchor? = null
 )
 
 /** Routing from coordinates on an already loaded graph; no Android or network calls. */
@@ -26,11 +27,13 @@ object RoadRoutePlanner {
 
     fun findPath(graph: OsmRoadGraph, start: GeoPoint, end: GeoPoint,
                  maxSnapKm: Double = MAX_SNAP_DISTANCE_KM, allowedNode: ((Long) -> Boolean)? = null,
-                 captureTraversals: Boolean = false, startAnchor: RoadAnchor? = null): RoadRouteResult {
+                 captureTraversals: Boolean = false, startAnchor: RoadAnchor? = null,
+                 endAnchor: RoadAnchor? = null, penalty: SegmentPenalty? = null): RoadRouteResult {
         val snapStarted = System.nanoTime()
-        val startSnap = startAnchor?.let { anchoredStart(graph, it, start, allowedNode) }
+        val startSnap = startAnchor?.let { anchoredStop(graph, it, start, allowedNode) }
             ?: snap(graph, start, "Start", maxSnapKm, allowedNode)
-        val endSnap = snap(graph, end, "Meta", maxSnapKm, allowedNode)
+        val endSnap = endAnchor?.let { anchoredStop(graph, it, end, allowedNode) }
+            ?: snap(graph, end, "Meta", maxSnapKm, allowedNode)
         val sources = if (captureTraversals) java.util.IdentityHashMap<OsmGraphEdge, OsmGraphEdge>() else null
         val extraNodes = mutableMapOf<Long, GeoPoint>()
         val extraEdges = mutableMapOf<Long, MutableList<OsmGraphEdge>>()
@@ -79,28 +82,28 @@ object RoadRoutePlanner {
         }
 
         val searchStarted = System.nanoTime()
-        val path = AStarRouter.findPath(graph, startId, endId, extraNodes, extraEdges, captureTraversals, sources ?: emptyMap())
+        val path = AStarRouter.findPath(graph, startId, endId, extraNodes, extraEdges, captureTraversals, sources ?: emptyMap(), penalty)
             ?: throw IOException("Brak połączenia między dopasowanymi punktami po drogach bocznych. Przesuń pinezki na połączone drogi.")
         val searchFinished = System.nanoTime()
         val points = path.pathPoints.filterIndexed { index, point ->
             index == 0 || point != path.pathPoints[index - 1]
         }
+        fun RoadSnap.anchor() = RoadAnchor(edge.fromNodeId, edge.toNodeId, fraction, point, edge.highwayType,
+            requireNotNull(graph.nodes[edge.fromNodeId]), requireNotNull(graph.nodes[edge.toNodeId]))
         return RoadRouteResult(
             path.copy(pathPoints = points), startSnap.distanceKm, endSnap.distanceKm,
             (searchStarted - snapStarted) / 1_000_000, (searchFinished - searchStarted) / 1_000_000,
-            RoadAnchor(endSnap.edge.fromNodeId, endSnap.edge.toNodeId, endSnap.fraction,
-                endSnap.point, endSnap.edge.highwayType,
-                requireNotNull(graph.nodes[endSnap.edge.fromNodeId]), requireNotNull(graph.nodes[endSnap.edge.toNodeId]))
+            endSnap.anchor(), startSnap.anchor()
         )
     }
 
-    private fun anchoredStart(graph: OsmRoadGraph, anchor: RoadAnchor, start: GeoPoint, allowedNode: ((Long) -> Boolean)?): RoadSnap {
-        require(start == anchor.point) { "Start etapu różni się od końca poprzedniego etapu." }
+    private fun anchoredStop(graph: OsmRoadGraph, anchor: RoadAnchor, point: GeoPoint, allowedNode: ((Long) -> Boolean)?): RoadSnap {
+        require(point == anchor.point) { "Punkt różni się od zapisanego dopasowania do drogi." }
         val edge = graph.adjacency[anchor.fromNodeId]?.firstOrNull {
             it.toNodeId == anchor.toNodeId && it.highwayType == anchor.highwayType
-        } ?: throw IOException("Brak wspólnej drogi na styku etapów. Przesuń punkt via.")
+        } ?: throw IOException("Brak wspólnej drogi w dopasowanym punkcie. Sprawdź dane drogowe lub przesuń punkt.")
         if (graph.nodes[edge.fromNodeId] != anchor.fromPoint || graph.nodes[edge.toNodeId] != anchor.toPoint) {
-            throw IOException("Niezgodna geometria drogi na styku etapów. Sprawdź wersje paczek.")
+            throw IOException("Niezgodna geometria drogi w dopasowanym punkcie. Wyznacz trasę ponownie.")
         }
         if (allowedNode != null && (!allowedNode(edge.fromNodeId) || !allowedNode(edge.toNodeId))) {
             throw IOException("Punkt via nie należy do połączonej sieci kolejnego etapu.")

@@ -19,6 +19,11 @@ private data class NodeScore(val nodeId: Long, val fScore: Double) : Comparable<
     override fun compareTo(other: NodeScore): Int = fScore.compareTo(other.fScore)
 }
 
+/** Optional surcharge on already ridden segments. The graph and actual distances stay unchanged. */
+fun interface SegmentPenalty {
+    fun multiplier(from: GeoPoint, to: GeoPoint): Double
+}
+
 object AStarRouter {
 
     fun findPath(
@@ -28,7 +33,8 @@ object AStarRouter {
         extraNodes: Map<Long, GeoPoint> = emptyMap(),
         extraEdges: Map<Long, List<OsmGraphEdge>> = emptyMap(),
         captureTraversals: Boolean = false,
-        sourceEdges: Map<OsmGraphEdge, OsmGraphEdge> = emptyMap()
+        sourceEdges: Map<OsmGraphEdge, OsmGraphEdge> = emptyMap(),
+        penalty: SegmentPenalty? = null
     ): AStarResult? {
         val targetPoint = extraNodes[endNodeId] ?: graph.nodes[endNodeId] ?: return null
         val startPoint = extraNodes[startNodeId] ?: graph.nodes[startNodeId] ?: return null
@@ -66,11 +72,16 @@ object AStarRouter {
 
             val baseEdges = graph.adjacency[currNodeId].orEmpty()
             val edges = extraEdges[currNodeId]?.let { baseEdges + it } ?: baseEdges
+            val from = if (penalty != null) graph.point(currNodeId) ?: extraNodes[currNodeId] else null
             for (edge in edges) {
                 val neighborId = edge.toNodeId
                 if (state.isClosed(neighborId)) continue
 
-                val tentativeG = currentG + edge.weightedCost
+                val cost = if (penalty != null && from != null) {
+                    val to = graph.point(neighborId) ?: extraNodes[neighborId] ?: continue
+                    edge.weightedCost * penalty.multiplier(from, to)
+                } else edge.weightedCost
+                val tentativeG = currentG + cost
 
                 if (tentativeG < state.cost(neighborId)) {
                     state.improve(neighborId,tentativeG,edge.fromNodeId,edge.distanceKm)

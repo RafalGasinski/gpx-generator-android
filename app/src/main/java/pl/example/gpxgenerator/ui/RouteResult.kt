@@ -35,6 +35,8 @@ internal fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, a
         style = MaterialTheme.typography.bodySmall)
     candidate.savedGpx?.let { Text(it.name, style = MaterialTheme.typography.titleLarge) }
     Text("%.1f km".format(candidate.estimatedDistanceKm), style = MaterialTheme.typography.headlineMedium)
+    RouteVariants(candidate, model)
+    if (model.isLoading.value) return
     if (candidate.savedGpx == null) SaveRouteButton(candidate, model, saved)
     else Text("Wczytano z zapisanych · ${candidate.trackPointCount} pkt GPX", style = MaterialTheme.typography.bodyMedium)
     candidate.roadbook?.let { RoadbookPreview(it) }
@@ -128,7 +130,13 @@ internal fun RouteResult(candidate: RouteCandidate, model: GeneratorViewModel, a
     TextButton(onClick = { expanded = !expanded }) {
         Text(if (expanded) "Ukryj diagnostykę trasy" else "Pokaż diagnostykę trasy")
     }
-    if (expanded) RouteDiagnostics(candidate)
+    if (expanded) {
+        if (model.variants.value.indexOfFirst { it === candidate } > 0) {
+            Text("Czas łączny, dane i pamięć dotyczą całego wyszukiwania alternatyw. Czasy A* i roadbooka dotyczą wybranego wariantu.",
+                style = MaterialTheme.typography.bodySmall)
+        }
+        RouteDiagnostics(candidate)
+    }
 }
 
 @Composable

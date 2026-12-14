@@ -80,7 +80,13 @@ lokalne PBF-y i bazę SQLite z ostatniej budowy:
 
 Skrypt dobiera ekstrakty, przygotowuje pokrycie brzegowe i buduje paczki.
 Następnie uruchamia czytnik Androida, który sprawdza katalog, rozmiary,
-SHA-256 plików i kafelków, zgodność manifestów oraz trasę Kraków–Żywiec.
+SHA-256 plików i kafelków, zgodność manifestów, pokrycie i routing na JVM.
+Zadanie `:app:checkProductionRoadRouting` sprawdza też trasy etapowe oraz
+[alternatywy z roadbookami](../../docs/TESTING.md#alternatywy-po-wyznaczeniu-trasy).
+Na trasach Kraków–Żywiec, Kraków–Kielce i pętli ze Skawiny musi znaleźć co
+najmniej jeden dodatkowy wariant po ponownym odczycie danych. Błąd testu
+blokuje publikację. Przy zmianach OSM sprawdź raport w
+`app/build/reports/tests/checkProductionRoadRouting/index.html`.
 Po przejściu testu gotowy folder pojawia się w Finderze pod
 `paczki-testowe/wydania-lokalne/pl-2026-11-30-r01/`. Zawiera
 `releases/pl-2026-11-30-r01/*.gpxroads` i `catalog/regions.json`.
@@ -103,9 +109,10 @@ Skrypt sam wysyła i sprawdza paczki pod `releases/<id>/`, zapisuje kopię katal
 wydania w `releases/<id>/regions.json`, a na końcu publikuje `catalog/regions.json`.
 Zgodne istniejące pliki są pomijane po weryfikacji. Stare wydania pozostają na R2.
 
-## Przygotowanie
+## Pojedyncza paczka testowa z lokalnych plików PBF
 
-Python 3.9 lub nowszy. Narzędzie nie pobiera nic z sieci. Pobierz odpowiednie
+Ten przykład używa `build_pack.py` i Pythona 3.9 lub nowszego.
+Sam skrypt nie pobiera danych z sieci. Pobierz odpowiednie
 pliki `.osm.pbf` z [Geofabrik](https://download.geofabrik.de/europe/poland.html).
 Korzystaj z linków na stronach regionów — ich ścieżki mogą się zmieniać.
 
@@ -125,20 +132,17 @@ Kolejność bbox: południe, zachód, północ, wschód. Producent paczki odpowi
 rzeczywiste pokrycie całego prostokąta przez wyciągi źródłowe. Nagłówek PBF ani
 zewnętrzny bbox województwa nie dowodzą pokrycia nieregularnego regionu.
 Używaj kompletnych referencji węzłów i zgodnych czasowo wyciągów (błędy brakujących
-węzłów i sprzeczne duplikaty przerywają tworzenie). Na ten etap nie dodano
-automatycznego przetwarzania granic administracyjnych ani serwera dystrybucji.
+węzłów i sprzeczne duplikaty przerywają tworzenie).
 
 PBF, indeks pozycji węzłów i baza staging SQLite są potrzebne wyłącznie na
 komputerze. Indeks pozycji jest plikowy (`sparse_file_array`); baza buforuje
 ograniczoną ilość danych, a końcowy zapis składa po jednym fragmencie. Potrzebne
 jest wolne miejsce na pliki robocze. Nie przenosimy całego PBF na telefon.
 
-W generatorze wybierz **Paczki OSM offline → Dodaj paczkę .gpxroads**.
-Paczkę wybiera się z dostępnego katalogu, np. Pobrane. Powstaje prywatna kopia
-aplikacji. Import sprawdza cały indeks, długości i SHA-256 fragmentów przed
-podmianą istniejącego pliku. Po aktualizacji danych ponownie importuj paczkę.
-Nowy import o tej samej nazwie pliku zastępuje poprzedni; starsze nakładające się
-paczki pod innymi nazwami usuń w UI. Nie ma automatycznych aktualizacji.
+Pojedynczy plik służy do testów lokalnych. W aplikacji wejdź w **Mapy → Offline**
+i pobierz regiony z opublikowanego katalogu. Ręczny import plików `.gpxroads`
+z telefonu został usunięty. Aktualizacje pobranych map wymagają zatwierdzenia.
+Publikację kompletnego zestawu opisuje [instrukcja wydawania](INSTRUKCJA.md).
 
 ## Format v1
 
@@ -262,9 +266,8 @@ Paczka paczki-testowe/beskidy-test.gpxroads została tak uzupełniona:
 z 2026-11-19T21:22:20Z, oznaczenia rond pochodzą z dresel z bazy
 2026-11-29T21:21:19Z. Rozmiar 8 381 874 B (poprzednio 8 375 888 B).
 Oryginał v1 pozostał w .artifacts/road-packs/beskidy-test.gpxroads.
-W aplikacji ponownie zaimportować widoczny plik pod tą samą nazwą, aby zastąpić
-prywatną kopię. Stare kopie pod innymi nazwami usunąć z listy paczek — nie mieszać
-ich z v2 na tym samym obszarze.
+Ta migracja dotyczyła lokalnej paczki testowej. Obecna aplikacja pobiera
+wydania z katalogu przez **Mapy → Offline**.
 
 ## Docelowa siatka Polski — etap planowania
 
@@ -478,24 +481,24 @@ wydania i ponowić weryfikację, bez nadpisywania zawartości istniejącego wyda
 
 To nie jest usługa systemowa ani harmonogram: proces wymaga działającego komputera
 oraz uruchomionej sesji roboczej. Przerwane pobieranie/budowę można ponowić powyższą
-komendą. Nie wysyła nic na R2 automatycznie. Publiczny katalog pozostaje test-001
-zanim prawdziwe pliki przejdą weryfikację i zostaną opublikowane.
+komendą. Opisane tu historyczne polecenie nie publikuje plików.
+Obecna ścieżka `release_local.py update --publish` obsługuje również upload.
 
 ## Dobór paczek do bieżącej trasy i ręczne CI
 
-W aplikacji: Paczki OSM offline → „Dobierz dane do aktualnej trasy”. Ustawione
-punkty muszą mieć współrzędne (wybór z wyszukiwarki/mapy); via i pełny obszar
-planowanych wariantów pętli są uwzględniane. Przycisk sprawdza istniejące pokrycie
-lokalne. Gdy już jest kompletne, nie pobiera nawet katalogu. W przeciwnym razie
-pobiera listę i proponuje wyłącznie przecinające obszar trasy brakujące pliki,
-z podaniem łącznego rozmiaru. Samo trasowanie nie uruchamia pobierania.
+W aplikacji wybierz **Mapy → Offline → Dobierz dane do aktualnej trasy**.
+Punkty muszą mieć współrzędne. Dobór uwzględnia via lub obszar wszystkich
+prób pętli. Wyszukiwanie alternatyw korzysta z tego samego obszaru.
 
-Selektor używa tej samej kontroli sumy prostokątów co czytnik. Zewnętrzny bbox
-nie maskuje luk, sam styk granic nie wymaga następnej paczki, wspólne pliki nie
-są liczone wielokrotnie. Pełne starsze paczki też mogą zapewniać pokrycie. Jest to
-sprawdzenie geometryczne, nie walidacja aktualności/zgodności źródeł — za te
-nadal odpowiada instalator i czytnik. Nie zastępuje przyszłej zmiany modelu
-pokrycia, przycinania do kraju ani wyboru przekraczania granic.
+Wejście w tryb offline może spowodować sprawdzenie katalogu aktualizacji.
+Dobór danych sprawdza pokrycie lokalne, a przy brakach proponuje pliki
+do pobrania wraz z łącznym rozmiarem. Użytkownik zatwierdza pobranie.
+Wyznaczanie trasy offline nie pobiera brakujących paczek.
+
+Selektor sprawdza sumę prostokątów pokrycia. Gdy nie pokrywają całego
+obszaru, uwzględnia również [dozwolone kraje](../../docs/BORDERS.md).
+Sam styk granic nie wymaga następnej paczki. Współdzielone pliki są liczone
+raz. Za kontrolę zgodności źródeł odpowiadają instalator i czytnik.
 
 .github/workflows/road-pack-tools.yml to ręcznie uruchamiany workflow_dispatch
 z testami Python/builderów i wersjonowanych planów. Brak cron, pobierania PBF,

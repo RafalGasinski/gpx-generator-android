@@ -1,7 +1,7 @@
 # Przewodnik pracy nad GPX Generator Android
 
 Instrukcje dotyczą całego repozytorium. Dokument opisuje stan i ustalenia na
-2026-12-13. Aktualizuj go przy zmianie architektury lub trwałych decyzji; szczegółową
+2026-12-14. Aktualizuj go przy zmianie architektury lub trwałych decyzji. Szczegółową
 historię, pomiary i dalsze plany zapisuj w `docs/MEMORY.md`.
 
 ## Cel aplikacji i priorytety
@@ -32,11 +32,12 @@ Kod aplikacji: `app/src/main/java/pl/example/gpxgenerator/`.
 | Obszar | Odpowiedzialność |
 | --- | --- |
 | `MainActivity.kt`, `ui/` | Jetpack Compose, zakładki, mapa osmdroid, formularz, wynik i roadbook |
-| `GeneratorViewModel.kt` | Stan formularza i zadania, anulowanie, wybór źródła, dialogi zasobów |
+| `GeneratorViewModel.kt` | Stan formularza i zadań, aktywny wariant trasy, anulowanie, źródło dróg i dialogi zasobów |
+| `SavedRoutesViewModel.kt`, `gpx/SavedRouteStore.kt` | Zapis, podgląd, odczyt i usuwanie śladów oraz roadbooków |
 | `network/` | Overpass, strumieniowy parser, podział pobierania na fragmenty, cache i diagnostyka |
 | `offline/packs/` | Katalog R2, pobieranie, walidacja, instalacja, wybór i odczyt `.gpxroads` |
 | `model/OsmRoadGraph.kt` | Budowa grafu, filtry dostępu, kierunków, klas dróg i nawierzchni |
-| `generator/` | Orkiestracja, dopasowanie punktów, A*, via, pętle i wyznaczanie etapami |
+| `generator/` | Orkiestracja, dopasowanie punktów, A*, via, pętle, etapy i alternatywy |
 | `memory/` | Budżet alokacji i empiryczna polityka ostrzegania oraz wymuszania etapów |
 | `borders/` | Lokalna geometria państw i ograniczanie segmentów do dozwolonego obszaru |
 | `location/` | Lokalny indeks miejscowości, geokoder Androida, podpowiedzi i bieżąca lokalizacja |
@@ -46,7 +47,8 @@ Kod aplikacji: `app/src/main/java/pl/example/gpxgenerator/`.
 
 Przepływ: punkty i preferencje → polityka granic i obszar → dane z paczek lub
 Overpass/cache → scalenie i filtrowanie → ocena zasobów → graf → dopasowanie
-punktów i A* → opcjonalny roadbook → jeden ślad GPX i podgląd.
+punktów i A* → opcjonalny roadbook → podgląd trasy A. Osobne wyszukiwanie
+może dodać B i C. Każdy eksport zawiera jeden aktywny ślad GPX.
 
 Nie przedstawiaj obecnego kodu jako pełnej architektury warstwowej: część UI
 i orkiestracji nadal jest w `MainActivity.kt`. Przy rozbudowie wydzielaj spójne
@@ -66,6 +68,15 @@ odpowiedzialności do istniejących obszarów, bez refaktoryzacji całego projek
   ich stan sprawdź w kodzie i testach przed rozszerzeniem reguł.
 - Automatyczne punkty pętli powinny być przelotowe, bez zbędnego zawracania.
   Ręcznie wybrane via mają inną semantykę: użytkownik chce odwiedzić ten punkt.
+- „Znajdź alternatywy” uruchamia osobne zadanie po wyznaczeniu trasy.
+  Zachowuj tylko parametry zapytania i projekcje punktów w `AlternativeRequest`.
+  Nie przechowuj grafu w wyniku. Na odbudowanym grafie licz B/C kolejno,
+  z dodatkowym kosztem wspólnych odcinków wyłącznie w wyszukiwaniu alternatyw.
+  Nie zmieniaj wag trasy A. Dla pętli dobieraj inne punkty pomocnicze.
+  Zachowaj A przy błędzie i anulowaniu. Tylko świeży wynik na jednym grafie
+  w przedziale NORMAL pozwala szukać wariantów. Sprawdź próg także po odczycie.
+  Jeśli A ma roadbook, każdy zaakceptowany wariant musi mieć własny kompletny
+  roadbook. Zapis, eksport i podgląd dotyczą aktywnego wariantu.
 - Tryb etapowy tworzy osobny obszar i graf dla każdego etapu. Przekazuje dokładną
   projekcję końca na segment (`RoadAnchor`), a nie jedynie przybliżone współrzędne.
   Wynikiem jest jeden połączony GPX; błąd etapu nie daje pozornie kompletnej trasy.
@@ -162,7 +173,7 @@ odpowiedzialności do istniejących obszarów, bez refaktoryzacji całego projek
   w repo, ale nie jest wywoływany z UI; brak formularza kodu i adresu Workera.
   Nie przywracaj tej ścieżki bez nowej decyzji użytkownika. gpx.studio zachowuje
   działający lokalny transfer, a integracja z aplikacją Mapy pozostaje osobna.
-  Nie deklaruj go jako działającego na podstawie integracji z aplikacją Mapy.
+  Działanie aplikacji Mapy nie potwierdza importu w serwisie WWW.
   Nie wysyłaj GPX do zewnętrznego hostingu w tle bez uzgodnionego przepływu.
 
 ## Weryfikacja zmian
@@ -226,6 +237,7 @@ Raportuj osobno testy JVM, build i faktyczne sprawdzenie na urządzeniu.
 Dokumentacja szczegółowa:
 
 - [Pamięć projektu](docs/MEMORY.md) i [testy oraz scenariusze manualne](docs/TESTING.md).
+- [Alternatywne trasy i pętle](docs/ALTERNATIVES.md).
 - [Granice i Schengen](docs/BORDERS.md), [notatki integracji](docs/INTEGRATION_NOTES.md).
 - [Narzędzia paczek](tools/road_packs/README.md), [krótka instrukcja wydawania](tools/road_packs/INSTRUKCJA.md).
 - [Publikacja na R2](paczki-testowe/R2-INSTRUKCJA.md) i [indeks miejscowości](tools/places/README.md).
